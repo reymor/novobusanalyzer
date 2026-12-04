@@ -73,6 +73,11 @@ bool SocketCanDriver::open(const bus::CanChannelConfig& config) {
   setsockopt(fd, SOL_CAN_RAW, CAN_RAW_RECV_OWN_MSGS, &receive_own,
              sizeof(receive_own));
 
+  // Accept CAN FD frames as well. On kernels without FD support this simply
+  // fails and classic CAN continues to work.
+  const int enable_fd = 1;
+  setsockopt(fd, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, &enable_fd, sizeof(enable_fd));
+
   struct sockaddr_can address {};
   address.can_family = AF_CAN;
   address.can_ifindex = static_cast<int>(index);
@@ -106,13 +111,43 @@ bool SocketCanDriver::send(const bus::CanFrame& frame) {
     setError("channel is not open");
     return false;
   }
-  if (frame.fd) {
-    setError("CAN FD transmission is not implemented yet");
-    return false;
-  }
-  if (frame.length() > CAN_MAX_DLEN) {
+  if (!frame.fd && frame.length() > CAN_MAX_DLEN) {
     setError("classic CAN payload exceeds 8 bytes");
     return false;
+  }
+  if (frame.fd && frame.length() > CANFD_MAX_DLEN) {
+    setError("CAN FD payload exceeds 64 bytes");
+    return false;
+  }
+
+  if (frame.fd) {
+    struct canfd_frame raw {};
+    if (frame.error) {
+      raw.can_id = CAN_ERR_FLAG;
+    } else {
+      raw.can_id =
+          frame.id & (frame.isExtended() ? CAN_EFF_MASK : CAN_SFF_MASK);
+      if (frame.isExtended()) {
+        raw.can_id |= CAN_EFF_FLAG;
+      }
+    }
+    raw.len = frame.length();
+    raw.flags = 0;
+    if (frame.bitrate_switch) {
+      raw.flags |= CANFD_BRS;
+    }
+    if (frame.error_state_indicator) {
+      raw.flags |= CANFD_ESI;
+    }
+    if (raw.len > 0) {
+      std::memcpy(raw.data, frame.data.data(), raw.len);
+    }
+    const ssize_t written = ::write(socket_, &raw, sizeof(raw));
+    if (written != static_cast<ssize_t>(sizeof(raw))) {
+      setError(std::string("write failed: ") + std::strerror(errno));
+      return false;
+    }
+    return true;
   }
 
   struct can_frame raw {};
@@ -176,26 +211,43 @@ void SocketCanDriver::receiveLoop() {
       continue;
     }
 
-    struct can_frame raw {};
+    struct canfd_frame raw {};
     const ssize_t received = ::read(socket_, &raw, sizeof(raw));
-    if (received != static_cast<ssize_t>(sizeof(raw))) {
+    if (received < 0) {
       if (errno == EINTR) {
         continue;
       }
       setError(std::string("read failed: ") + std::strerror(errno));
       break;
     }
+    if (received != static_cast<ssize_t>(sizeof(struct can_frame)) &&
+        received != static_cast<ssize_t>(sizeof(struct canfd_frame))) {
+      setError("unexpected SocketCAN frame size");
+      break;
+    }
 
     bus::CanFrame frame;
     frame.timestamp_ns = monotonicNanoseconds();
     frame.channel = 0;
-    frame.dlc = raw.can_dlc;
+    frame.dlc = raw.len;
     frame.error = (raw.can_id & CAN_ERR_FLAG) != 0;
-    frame.remote = (raw.can_id & CAN_RTR_FLAG) != 0;
     frame.format = (raw.can_id & CAN_EFF_FLAG) != 0 ? bus::CanFormat::Extended
                                                     : bus::CanFormat::Standard;
     frame.id = raw.can_id & (frame.isExtended() ? CAN_EFF_MASK : CAN_SFF_MASK);
-    std::memcpy(frame.data.data(), raw.data, raw.can_dlc);
+
+    if (received == static_cast<ssize_t>(sizeof(struct canfd_frame))) {
+      frame.fd = (raw.flags & CANFD_FDF) != 0;
+      frame.bitrate_switch = (raw.flags & CANFD_BRS) != 0;
+      frame.error_state_indicator = (raw.flags & CANFD_ESI) != 0;
+      frame.remote = false;
+    } else {
+      frame.remote = (raw.can_id & CAN_RTR_FLAG) != 0;
+    }
+
+    const std::uint8_t length = frame.length();
+    if (length > 0) {
+      std::memcpy(frame.data.data(), raw.data, length);
+    }
 
     bus::ICanDriver::FrameHandler handler;
     {

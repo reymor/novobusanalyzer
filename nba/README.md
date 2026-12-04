@@ -159,6 +159,15 @@ Send a single frame:
 nba/build/linux-debug/tools/can_probe/can_probe send vcan0 123 1122334455667788
 ```
 
+CAN FD is supported on SocketCAN and in BLF logs:
+
+```bash
+nba/build/linux-debug/tools/can_probe/can_probe send can0 456 000102030405060708090A0B0C0D0E0F --fd --brs
+```
+
+Classic ASC logging remains classic-CAN only; choose `.blf` for CAN FD
+logging.
+
 The physical PCAN adapter is exposed as `can0` by the `peak_usb` kernel
 module. Bring it up with the bitrate of the network under test:
 
