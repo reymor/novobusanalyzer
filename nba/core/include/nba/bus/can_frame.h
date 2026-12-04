@@ -29,6 +29,7 @@ struct CanFrame {
   std::array<std::uint8_t, 64> data{};
   bool fd = false;
   bool bitrate_switch = false;
+  bool error_state_indicator = false;
   bool error = false;
   bool remote = false;
 

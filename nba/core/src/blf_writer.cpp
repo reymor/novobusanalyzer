@@ -11,10 +11,12 @@ constexpr std::uint64_t kFileHeaderSize = 144;
 constexpr std::size_t kBaseHeaderSize = 16;
 constexpr std::size_t kObjectHeaderV1Size = 16;
 constexpr std::size_t kCanMessageSize = 16;
+constexpr std::size_t kCanFdMessageSize = 84;
 constexpr std::size_t kLogContainerHeaderSize = 16;
 constexpr std::size_t kMaximumContainerSize = 128 * 1024;
 
 constexpr std::uint32_t kCanMessage = 1;
+constexpr std::uint32_t kCanFdMessage = 100;
 constexpr std::uint32_t kLogContainer = 10;
 constexpr std::uint16_t kTimeOneNanos = 2;
 constexpr std::uint16_t kZlibDeflate = 2;
@@ -39,10 +41,29 @@ void putU64(std::string& out, std::uint64_t value) {
   }
 }
 
-void appendPadding(std::string& out) {
-  while ((out.size() % 4) != 0) {
-    out.push_back('\0');
+std::uint8_t lengthToDlc(std::uint8_t length) {
+  if (length <= 8) {
+    return length;
   }
+  if (length <= 12) {
+    return 9;
+  }
+  if (length <= 16) {
+    return 10;
+  }
+  if (length <= 20) {
+    return 11;
+  }
+  if (length <= 24) {
+    return 12;
+  }
+  if (length <= 32) {
+    return 13;
+  }
+  if (length <= 48) {
+    return 14;
+  }
+  return 15;
 }
 
 // Inverse of Howard Hinnant's days-from-civil algorithm.
@@ -173,13 +194,6 @@ bool BlfWriter::write(const bus::CanFrame& frame, std::string* error) {
     }
     return false;
   }
-  if (frame.fd) {
-    setError("CAN FD logging is not implemented");
-    if (error != nullptr) {
-      *error = error_;
-    }
-    return false;
-  }
 
   if (!has_frames_) {
     start_timestamp_ns_ = frame.timestamp_ns;
@@ -193,16 +207,20 @@ bool BlfWriter::write(const bus::CanFrame& frame, std::string* error) {
           ? frame.timestamp_ns - start_timestamp_ns_
           : 0;
 
-  std::string object;
-  object.reserve(kBaseHeaderSize + kObjectHeaderV1Size + kCanMessageSize);
+  const std::uint32_t object_type = frame.fd ? kCanFdMessage : kCanMessage;
+  const std::uint32_t payload_size = static_cast<std::uint32_t>(
+      frame.fd ? kCanFdMessageSize : kCanMessageSize);
   const std::uint32_t object_size = static_cast<std::uint32_t>(
-      kBaseHeaderSize + kObjectHeaderV1Size + kCanMessageSize);
+      kBaseHeaderSize + kObjectHeaderV1Size + payload_size);
+
+  std::string object;
+  object.reserve(object_size);
   object += "LOBJ";
   putU16(object, static_cast<std::uint16_t>(kBaseHeaderSize +
                                             kObjectHeaderV1Size));
   putU16(object, 1);  // object header version
   putU32(object, object_size);
-  putU32(object, kCanMessage);
+  putU32(object, object_type);
 
   putU32(object, kTimeOneNanos);
   putU16(object, 0);  // client index
@@ -218,12 +236,37 @@ bool BlfWriter::write(const bus::CanFrame& frame, std::string* error) {
     flags |= kDirectionFlag;
   }
   object.push_back(static_cast<char>(flags));
-  object.push_back(static_cast<char>(frame.length()));
+
   const std::uint32_t can_id =
       frame.id | (frame.isExtended() ? kCanMsgExt : 0U);
-  putU32(object, can_id);
-  for (std::size_t i = 0; i < 8; ++i) {
-    object.push_back(static_cast<char>(i < frame.length() ? frame.data[i] : 0));
+  if (frame.fd) {
+    object.push_back(static_cast<char>(lengthToDlc(frame.length())));
+    putU32(object, can_id);
+    putU32(object, 0);  // frame length in bits, unused
+    object.push_back(0);  // bit count, unused
+    std::uint8_t fd_flags = 0x01;  // EDL
+    if (frame.bitrate_switch) {
+      fd_flags |= 0x02;
+    }
+    if (frame.error_state_indicator) {
+      fd_flags |= 0x04;
+    }
+    object.push_back(static_cast<char>(fd_flags));
+    object.push_back(static_cast<char>(frame.length()));
+    for (int i = 0; i < 5; ++i) {
+      object.push_back('\0');
+    }
+    for (std::size_t i = 0; i < 64; ++i) {
+      object.push_back(
+          static_cast<char>(i < frame.length() ? frame.data[i] : 0));
+    }
+  } else {
+    object.push_back(static_cast<char>(frame.length()));
+    putU32(object, can_id);
+    for (std::size_t i = 0; i < 8; ++i) {
+      object.push_back(
+          static_cast<char>(i < frame.length() ? frame.data[i] : 0));
+    }
   }
 
   object_buffer_ += object;
@@ -277,7 +320,11 @@ bool BlfWriter::flush() {
     container.push_back('\0');
   }
   container += compressed;
-  appendPadding(container);
+  // Vector/python-can pad containers by (object_size % 4) bytes, not to the
+  // next 4-byte boundary.
+  for (std::size_t i = 0; i < (object_size % 4); ++i) {
+    container.push_back('\0');
+  }
 
   file_.write(container.data(),
               static_cast<std::streamsize>(container.size()));

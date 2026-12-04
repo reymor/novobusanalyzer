@@ -51,12 +51,37 @@ int main() {
     }
   }
 
-  source->stop();
-
   if (got.id != 0x123 || got.dlc != 3 || got.data[0] != 0x11 ||
       got.data[1] != 0x22 || got.data[2] != 0x33) {
     return 4;
   }
 
+  // CAN FD payload.
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    received = false;
+  }
+  nba::bus::CanFrame fd;
+  fd.id = 0x456;
+  fd.fd = true;
+  fd.dlc = 16;
+  for (std::uint8_t i = 0; i < fd.dlc; ++i) {
+    fd.data[i] = i;
+  }
+  if (!driver.send(fd)) {
+    return 7;
+  }
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (!condition.wait_for(lock, std::chrono::seconds(2),
+                            [&]() { return received; })) {
+      return 8;
+    }
+  }
+  if (!got.fd || got.dlc != 16 || got.data[15] != 15) {
+    return 9;
+  }
+
+  source->stop();
   return 0;
 }

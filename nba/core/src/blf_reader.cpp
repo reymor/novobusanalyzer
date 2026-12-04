@@ -184,7 +184,7 @@ bool BlfReader::read(std::vector<bus::CanFrame>& frames) {
       setError("truncated BLF object");
       return false;
     }
-    const std::size_t padding = (4 - (object_size % 4)) % 4;
+    const std::size_t padding = object_size % 4;
     if (padding > 0) {
       char discard[4] = {};
       if (!file_.read(discard, padding)) {
@@ -355,6 +355,7 @@ void BlfReader::parseCanFdMessage(const char* payload, std::size_t payload_size,
                                                    : bus::CanDirection::Rx;
   frame.fd = (fd_flags & 0x01) != 0;
   frame.bitrate_switch = (fd_flags & 0x02) != 0;
+  frame.error_state_indicator = (fd_flags & 0x04) != 0;
   frame.remote = (flags & kRemoteFlag) != 0;
   frame.dlc = dlcToLength(dlc_code);
   const std::uint8_t length = valid_bytes < frame.dlc ? valid_bytes : frame.dlc;
