@@ -22,6 +22,19 @@ int main() {
     return 1;
   }
 
+  // Add a CAN FD frame to exercise the CANFD line format.
+  nba::bus::CanFrame fd;
+  fd.timestamp_ns = original.back().timestamp_ns + 1000000ULL;
+  fd.id = 0x456;
+  fd.fd = true;
+  fd.bitrate_switch = true;
+  fd.error_state_indicator = true;
+  fd.dlc = 16;
+  for (std::uint8_t i = 0; i < fd.dlc; ++i) {
+    fd.data[i] = i;
+  }
+  original.push_back(fd);
+
   nba::io::AscWriter writer;
   if (!writer.start(output, &error)) {
     std::cerr << "start: " << error << '\n';
@@ -56,6 +69,8 @@ int main() {
     const auto& b = written[i];
     if (a.id != b.id || a.isExtended() != b.isExtended() ||
         a.direction != b.direction || a.remote != b.remote ||
+        a.fd != b.fd || a.bitrate_switch != b.bitrate_switch ||
+        a.error_state_indicator != b.error_state_indicator ||
         a.channel != b.channel || a.dlc != b.dlc ||
         std::memcmp(a.data.data(), b.data.data(), a.dlc) != 0) {
       std::cerr << "frame " << i << " differs\n";

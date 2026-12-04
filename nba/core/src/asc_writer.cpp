@@ -14,6 +14,31 @@ void setError(std::string* destination, const std::string& message) {
   }
 }
 
+std::uint8_t lengthToDlc(std::uint8_t length) {
+  if (length <= 8) {
+    return length;
+  }
+  if (length <= 12) {
+    return 9;
+  }
+  if (length <= 16) {
+    return 10;
+  }
+  if (length <= 20) {
+    return 11;
+  }
+  if (length <= 24) {
+    return 12;
+  }
+  if (length <= 32) {
+    return 13;
+  }
+  if (length <= 48) {
+    return 14;
+  }
+  return 15;
+}
+
 }  // namespace
 
 AscWriter::~AscWriter() { stop(); }
@@ -56,8 +81,18 @@ bool AscWriter::write(const bus::CanFrame& frame, std::string* error) {
     setError(error, error_);
     return false;
   }
-  if (frame.fd) {
-    error_ = "CAN FD logging is not implemented";
+  if (frame.fd && frame.remote) {
+    error_ = "CAN FD remote frames are not supported";
+    setError(error, error_);
+    return false;
+  }
+  if (!frame.fd && frame.length() > 8) {
+    error_ = "classic CAN payload exceeds 8 bytes";
+    setError(error, error_);
+    return false;
+  }
+  if (frame.fd && frame.length() > 64) {
+    error_ = "CAN FD payload exceeds 64 bytes";
     setError(error, error_);
     return false;
   }
@@ -72,30 +107,54 @@ bool AscWriter::write(const bus::CanFrame& frame, std::string* error) {
           : 0;
   const double seconds = static_cast<double>(offset_ns) / 1000000000.0;
 
-  std::ostringstream line;
-  line.imbue(std::locale::classic());
-  line << ' ' << std::fixed << std::setprecision(6) << seconds << ' '
-       << static_cast<unsigned>(frame.channel) << "  ";
-
   std::ostringstream identifier;
   identifier << std::uppercase << std::hex << frame.id;
   std::string id_text = identifier.str();
   if (frame.isExtended()) {
     id_text += 'x';
   }
-  line << std::left << std::setw(16) << id_text << ' '
-       << (frame.direction == bus::CanDirection::Tx ? "Tx" : "Rx") << "   "
-       << (frame.remote ? 'r' : 'd') << ' '
-       << static_cast<unsigned>(frame.length());
+  const char* direction =
+      frame.direction == bus::CanDirection::Tx ? "Tx" : "Rx";
 
-  if (!frame.remote) {
-    line << std::right;
+  std::ostringstream line;
+  line.imbue(std::locale::classic());
+  line << ' ' << std::fixed << std::setprecision(6) << seconds;
+
+  if (frame.fd) {
+    const std::uint32_t flags =
+        0x1000U | (frame.bitrate_switch ? 0x2000U : 0U) |
+        (frame.error_state_indicator ? 0x4000U : 0U);
+    line << " CANFD " << std::setw(3)
+         << static_cast<unsigned>(frame.channel) << ' ' << std::left
+         << std::setw(4) << direction << std::right << ' ' << std::setw(8)
+         << id_text << "  " << std::setw(32) << "" << ' '
+         << (frame.bitrate_switch ? 1 : 0) << ' '
+         << (frame.error_state_indicator ? 1 : 0) << ' ' << std::hex
+         << std::nouppercase << static_cast<unsigned>(lengthToDlc(frame.length()))
+         << ' ' << std::dec << std::setw(2)
+         << static_cast<unsigned>(frame.length()) << ' ';
     for (std::uint8_t i = 0; i < frame.length(); ++i) {
-      line << ' ' << std::uppercase << std::hex << std::setw(2)
-           << std::setfill('0') << static_cast<unsigned>(frame.data[i]);
+      line << std::hex << std::uppercase << std::setw(2) << std::setfill('0')
+           << static_cast<unsigned>(frame.data[i]) << ' ';
     }
+    line << "      0    0 " << std::hex << std::uppercase << std::setw(8)
+         << std::setfill(' ') << flags << std::dec
+         << "        0        0        0        0        0\n";
+  } else {
+    line << ' ' << static_cast<unsigned>(frame.channel) << "  " << std::left
+         << std::setw(16) << id_text << ' ' << direction << "   "
+         << (frame.remote ? 'r' : 'd') << ' '
+         << static_cast<unsigned>(frame.length());
+
+    if (!frame.remote) {
+      line << std::right;
+      for (std::uint8_t i = 0; i < frame.length(); ++i) {
+        line << ' ' << std::uppercase << std::hex << std::setw(2)
+             << std::setfill('0') << static_cast<unsigned>(frame.data[i]);
+      }
+    }
+    line << '\n';
   }
-  line << '\n';
 
   file_ << line.str();
   if (!file_.good()) {

@@ -63,6 +63,101 @@ std::string lowercase(std::string text) {
   return text;
 }
 
+// Parse a Vector ASC CAN FD line:
+//   <ts> CANFD <ch> <dir> <id> <sym> <brs> <esi> <dlc> <len> <data...>
+//   <duration> <length> <flags> <crc> <4 bit-timing fields>
+// The symbolic name may be empty and is then collapsed by tokenisation, so the
+// data length is located by matching the number of payload tokens.
+bool parseFdFrame(const std::vector<std::string>& tokens, bool hex,
+                  int line_number, bus::CanFrame* frame,
+                  std::string* error) {
+  if (tokens.size() < 10) {
+    *error = "line " + std::to_string(line_number) + ": incomplete CANFD line";
+    return false;
+  }
+
+  unsigned long channel = 0;
+  if (!parseUnsigned(tokens[2], &channel)) {
+    *error = "line " + std::to_string(line_number) +
+             ": invalid CANFD channel: " + tokens[2];
+    return false;
+  }
+
+  const std::string& direction = tokens[3];
+  if (direction != "Rx" && direction != "Tx") {
+    *error = "line " + std::to_string(line_number) +
+             ": invalid CANFD direction: " + direction;
+    return false;
+  }
+
+  std::string id_text = tokens[4];
+  bool extended = false;
+  if (!id_text.empty() &&
+      (id_text.back() == 'x' || id_text.back() == 'X')) {
+    extended = true;
+    id_text.pop_back();
+  }
+  char* id_end = nullptr;
+  const unsigned long id =
+      std::strtoul(id_text.c_str(), &id_end, hex ? 16 : 10);
+  if (id_end == nullptr || *id_end != '\0' || id > 0x1FFFFFFFUL) {
+    *error = "line " + std::to_string(line_number) +
+             ": invalid CANFD identifier: " + tokens[4];
+    return false;
+  }
+
+  // duration, length, flags, crc and four bit-timing fields.
+  if (tokens.size() < 8 + 6) {
+    *error = "line " + std::to_string(line_number) + ": incomplete CANFD line";
+    return false;
+  }
+  const std::size_t tail_start = tokens.size() - 8;
+
+  std::size_t length_index = 0;
+  unsigned long data_length = 0;
+  bool found = false;
+  for (std::size_t i = 5; i < tail_start; ++i) {
+    unsigned long candidate = 0;
+    if (!parseUnsigned(tokens[i], &candidate)) {
+      continue;
+    }
+    if (i + 1 + candidate == tail_start) {
+      length_index = i;
+      data_length = candidate;
+      found = true;
+      break;
+    }
+  }
+  if (!found || length_index < 8 || data_length > 64) {
+    *error = "line " + std::to_string(line_number) +
+             ": cannot locate CANFD payload length";
+    return false;
+  }
+
+  const bool brs = tokens[length_index - 3] == "1";
+  const bool esi = tokens[length_index - 2] == "1";
+
+  frame->channel = static_cast<std::uint8_t>(channel > 255 ? 255 : channel);
+  frame->id = static_cast<std::uint32_t>(id);
+  frame->format = extended ? bus::CanFormat::Extended : bus::CanFormat::Standard;
+  frame->direction =
+      direction == "Tx" ? bus::CanDirection::Tx : bus::CanDirection::Rx;
+  frame->fd = true;
+  frame->bitrate_switch = brs;
+  frame->error_state_indicator = esi;
+  frame->remote = false;
+  frame->dlc = static_cast<std::uint8_t>(data_length);
+
+  for (unsigned long i = 0; i < data_length; ++i) {
+    if (!parseHexByte(tokens[length_index + 1 + i], &frame->data[i])) {
+      *error = "line " + std::to_string(line_number) +
+               ": invalid CANFD payload byte";
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 bool loadAsc(const std::string& path, std::vector<bus::CanFrame>& frames,
@@ -119,6 +214,16 @@ bool loadAsc(const std::string& path, std::vector<bus::CanFrame>& frames,
                  ": invalid timestamp: " + tokens[0];
       }
       return false;
+    }
+
+    if (tokens.size() >= 2 && tokens[1] == "CANFD") {
+      bus::CanFrame frame;
+      if (!parseFdFrame(tokens, hex, line_number, &frame, error)) {
+        return false;
+      }
+      frame.timestamp_ns = static_cast<std::uint64_t>(seconds * 1e9 + 0.5);
+      result.push_back(frame);
+      continue;
     }
 
     unsigned long channel = 0;
