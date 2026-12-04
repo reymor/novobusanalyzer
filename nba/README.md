@@ -157,6 +157,9 @@ Receive in one terminal:
 nba/build/linux-debug/tools/can_probe/can_probe recv vcan0 10
 ```
 
+The `vcan_loopback` CTest does the same automatically when `vcan0` exists and
+is skipped otherwise.
+
 Send the generated trace from another terminal:
 
 ```bash
