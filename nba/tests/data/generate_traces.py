@@ -120,6 +120,16 @@ def write_trace(path: Path, frames: Iterable[can.Message]) -> None:
         for message in frames:
             writer.on_message_received(message)
 
+    if suffix == ".asc":
+        # python-can stamps the current date into the header. Replace it so the
+        # generated test data is byte-for-byte reproducible.
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for index, line in enumerate(lines):
+            if line.startswith("date "):
+                lines[index] = "date Thu Jan 01 12:00:00 AM 1970"
+                break
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
 
 def send_frames(
     frames: Iterable[can.Message], interface: str, channel: str, timing: bool
