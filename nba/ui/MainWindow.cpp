@@ -1,15 +1,18 @@
 #include "MainWindow.h"
 
 #include <QAction>
+#include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMetaObject>
+#include <QSettings>
 #include <QStatusBar>
 #include <QTableView>
 #include <QTimer>
@@ -36,12 +39,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   createMenus();
   createCentralArea();
   createDocks();
+  readSettings();
 
   statusBar()->showMessage(tr("Ready"));
   startSimulation();
 }
 
 MainWindow::~MainWindow() {
+  writeSettings();
   stopActiveSource();
   stopLogging();
   stopReplay();
@@ -66,7 +71,7 @@ void MainWindow::createMenus() {
   openDatabase->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
   connect(openDatabase, &QAction::triggered, this, [this]() {
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Open database"), QString(),
+        this, tr("Open database"), m_lastDirectory,
         tr("BUSMASTER database (*.dbf);;All files (*)"));
     if (!path.isEmpty()) {
       openDatabaseFile(path);
@@ -77,13 +82,16 @@ void MainWindow::createMenus() {
   openTrace->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_O));
   connect(openTrace, &QAction::triggered, this, [this]() {
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Open trace"), QString(),
+        this, tr("Open trace"), m_lastDirectory,
         tr("CAN traces (*.asc *.blf);;Vector ASCII (*.asc);;"
            "Vector binary (*.blf);;All files (*)"));
     if (!path.isEmpty()) {
       openTraceFile(path);
     }
   });
+
+  m_recentMenu = fileMenu->addMenu(tr("Open &recent trace"));
+  rebuildRecentMenu();
 
   fileMenu->addSeparator();
   QAction* quit = fileMenu->addAction(tr("E&xit"));
@@ -192,7 +200,7 @@ void MainWindow::createMenus() {
   QAction* startLog = loggingMenu->addAction(tr("&Start logging..."));
   connect(startLog, &QAction::triggered, this, [this]() {
     QString path = QFileDialog::getSaveFileName(
-        this, tr("Start logging"), QString(),
+        this, tr("Start logging"), m_lastDirectory,
         tr("Vector ASCII (*.asc);;Vector binary (*.blf);;All files (*)"));
     if (path.isEmpty()) {
       return;
@@ -249,6 +257,70 @@ void MainWindow::createDocks() {
   addDockWidget(Qt::BottomDockWidgetArea, dock);
 }
 
+void MainWindow::readSettings() {
+  QSettings settings;
+  const QByteArray geometry = settings.value(QStringLiteral("window/geometry"))
+                                  .toByteArray();
+  if (!geometry.isEmpty()) {
+    restoreGeometry(geometry);
+  }
+  const QByteArray state = settings.value(QStringLiteral("window/state"))
+                               .toByteArray();
+  if (!state.isEmpty()) {
+    restoreState(state);
+  }
+  m_lastDirectory =
+      settings.value(QStringLiteral("paths/lastDirectory")).toString();
+  const double speed =
+      settings.value(QStringLiteral("replay/speed"), 1.0).toDouble();
+  m_replaySpeed = speed > 0.0 ? speed : 1.0;
+  m_recentTraces =
+      settings.value(QStringLiteral("files/recentTraces")).toStringList();
+  rebuildRecentMenu();
+}
+
+void MainWindow::writeSettings() {
+  QSettings settings;
+  settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
+  settings.setValue(QStringLiteral("window/state"), saveState());
+  settings.setValue(QStringLiteral("paths/lastDirectory"), m_lastDirectory);
+  settings.setValue(QStringLiteral("replay/speed"), m_replaySpeed);
+  settings.setValue(QStringLiteral("files/recentTraces"), m_recentTraces);
+}
+
+void MainWindow::addRecentTrace(const QString& path) {
+  const QString absolute = QFileInfo(path).absoluteFilePath();
+  m_recentTraces.removeAll(absolute);
+  m_recentTraces.prepend(absolute);
+  while (m_recentTraces.size() > 5) {
+    m_recentTraces.removeLast();
+  }
+  m_lastDirectory = QFileInfo(absolute).absolutePath();
+  rebuildRecentMenu();
+}
+
+void MainWindow::rebuildRecentMenu() {
+  if (m_recentMenu == nullptr) {
+    return;
+  }
+  m_recentMenu->clear();
+  if (m_recentTraces.isEmpty()) {
+    QAction* empty = m_recentMenu->addAction(tr("(empty)"));
+    empty->setEnabled(false);
+    return;
+  }
+  for (const QString& path : m_recentTraces) {
+    QAction* action = m_recentMenu->addAction(path);
+    connect(action, &QAction::triggered, this,
+            [this, path]() { openTraceFile(path); });
+  }
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+  writeSettings();
+  QMainWindow::closeEvent(event);
+}
+
 bool MainWindow::openDatabaseFile(const QString& path) {
   auto database = std::make_unique<nba::db::Database>();
   std::string error;
@@ -262,6 +334,7 @@ bool MainWindow::openDatabaseFile(const QString& path) {
   const std::size_t message_count = database->messages.size();
   m_database = std::move(database);
   m_frameModel->setDatabase(m_database.get());
+  m_lastDirectory = QFileInfo(path).absolutePath();
   appendNotification(
       tr("Loaded database %1 (%2 messages)")
           .arg(path)
@@ -297,6 +370,7 @@ bool MainWindow::openTraceFile(const QString& path, double speed) {
   }
 
   const std::size_t frame_count = frames.size();
+  addRecentTrace(path);
   m_replaySpeed = speed > 0.0 ? speed : 1.0;
   m_replay = std::make_unique<nba::replay::Replay>(std::move(frames));
   m_replay->setSpeed(m_replaySpeed);

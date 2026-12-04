@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QPixmap>
+#include <QStandardPaths>
 #include <QString>
 #include <QTimer>
 
@@ -41,9 +42,13 @@ int main(int argc, char* argv[]) {
     }
   }
 
+  if (selfTest || frameTarget > 0 || !screenshotPath.isEmpty()) {
+    // Keep CTest runs away from the user's real settings.
+    QStandardPaths::setTestModeEnabled(true);
+  }
+
   MainWindow window;
   window.show();
-
   if (!databasePath.isEmpty()) {
     window.openDatabaseFile(databasePath);
   }

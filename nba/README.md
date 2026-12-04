@@ -83,6 +83,10 @@ nba/build/linux-debug/ui/novo_bus_analyzer \
 The `Replay` menu also has pause/resume (`Ctrl+Space`), step
 (`Ctrl+Right`) and skip (`Ctrl+Left`).
 
+Window layout, last directory, replay speed and the last five traces are
+persisted with `QSettings` (`~/.config/...` on Linux, the registry on
+Windows). The last traces are available under `File > Open recent trace`.
+
 The same actions are available from the `File` menu. Replayed frames are
 interpreted through the loaded database: the message name appears in the
 `Name` column and decoded signal values in the `Signals` column.

@@ -2,6 +2,7 @@
 #define NBA_UI_MAINWINDOW_H_
 
 #include <QMainWindow>
+#include <QStringList>
 
 #include <cstdint>
 #include <memory>
@@ -12,6 +13,8 @@
 #include "nba/bus/frame_source.h"
 #include "nba/filter/can_filter.h"
 
+class QCloseEvent;
+class QMenu;
 class QTableView;
 class QTimer;
 
@@ -63,10 +66,17 @@ class MainWindow : public QMainWindow {
   bool startLogging(const QString& path);
   void stopLogging();
 
+ protected:
+  void closeEvent(QCloseEvent* event) override;
+
  private:
   void createMenus();
   void createCentralArea();
   void createDocks();
+  void readSettings();
+  void writeSettings();
+  void addRecentTrace(const QString& path);
+  void rebuildRecentMenu();
   void startSimulation();
   void stopReplay();
   void stopActiveSource();
@@ -93,6 +103,10 @@ class MainWindow : public QMainWindow {
 #endif
   QTimer* m_demoTimer = nullptr;
   std::uint32_t m_demoCounter = 0;
+
+  QMenu* m_recentMenu = nullptr;
+  QString m_lastDirectory;
+  QStringList m_recentTraces;
 };
 
 #endif  // NBA_UI_MAINWINDOW_H_
