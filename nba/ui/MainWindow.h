@@ -51,6 +51,12 @@ class MainWindow : public QMainWindow {
   bool openTraceFile(const QString& path, double speed = 1.0);
   // Change the speed of an active replay.
   void setReplaySpeed(double speed);
+  // Pause or resume an active replay.
+  void pauseReplay();
+  // Deliver one frame while paused.
+  void stepReplay();
+  // Drop the next frame.
+  void skipReplay();
   // Connect to a SocketCAN interface. Returns false on failure.
   bool connectSocketCan(const QString& interface);
   // Start logging frames to a Vector ASCII file. Returns false on failure.

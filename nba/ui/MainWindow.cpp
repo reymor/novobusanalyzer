@@ -94,6 +94,17 @@ void MainWindow::createMenus() {
   QAction* stopReplayAction = replayMenu->addAction(tr("&Stop"));
   connect(stopReplayAction, &QAction::triggered, this,
           [this]() { stopReplay(); });
+  QAction* pauseAction = replayMenu->addAction(tr("&Pause / Resume"));
+  pauseAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Space));
+  connect(pauseAction, &QAction::triggered, this,
+          [this]() { pauseReplay(); });
+  QAction* stepAction = replayMenu->addAction(tr("S&tep"));
+  stepAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Right));
+  connect(stepAction, &QAction::triggered, this, [this]() { stepReplay(); });
+  QAction* skipAction = replayMenu->addAction(tr("S&kip"));
+  skipAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Left));
+  connect(skipAction, &QAction::triggered, this, [this]() { skipReplay(); });
+  replayMenu->addSeparator();
   QMenu* speedMenu = replayMenu->addMenu(tr("&Speed"));
   for (double speed : {0.5, 1.0, 2.0, 5.0, 10.0}) {
     QAction* action = speedMenu->addAction(QStringLiteral("%1x").arg(speed));
@@ -323,6 +334,31 @@ void MainWindow::setReplaySpeed(double speed) {
   m_replaySpeed = speed > 0.0 ? speed : 1.0;
   if (m_replay) {
     m_replay->setSpeed(m_replaySpeed);
+  }
+}
+
+void MainWindow::pauseReplay() {
+  if (!m_replay) {
+    return;
+  }
+  if (m_replay->isPaused()) {
+    m_replay->resume();
+    appendNotification(tr("Replay resumed."));
+  } else {
+    m_replay->pause();
+    appendNotification(tr("Replay paused."));
+  }
+}
+
+void MainWindow::stepReplay() {
+  if (m_replay) {
+    m_replay->step();
+  }
+}
+
+void MainWindow::skipReplay() {
+  if (m_replay) {
+    m_replay->skip();
   }
 }
 

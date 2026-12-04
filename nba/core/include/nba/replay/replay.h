@@ -37,18 +37,29 @@ class Replay : public bus::IFrameSource {
 
   // Playback speed, 1.0 is real time. Values <= 0 are treated as 1.0.
   void setSpeed(double speed);
-  double speed() const { return speed_; }
+  double speed() const { return speed_.load(); }
 
-  // Start playback on a worker thread. Returns false if already playing or
-  // there is nothing to replay.
+  // Start playback on a worker thread. If playback is paused, resumes it.
+  // Returns false if already playing (and not paused) or nothing to replay.
   bool play();
 
   // Run playback on the calling thread. Useful for tests.
   void playBlocking();
 
+  // Pause delivery without losing the current position.
+  void pause();
+  void resume();
+
+  // Deliver one frame while paused, then stay paused.
+  void step();
+
+  // Drop the next frame without delivering it.
+  void skip();
+
   void stop() override;
 
   bool isPlaying() const { return playing_.load(); }
+  bool isPaused() const { return paused_.load(); }
   bool isRunning() const override { return playing_.load(); }
   std::size_t frameCount() const { return frames_.size(); }
   std::chrono::nanoseconds duration() const;
@@ -59,14 +70,19 @@ class Replay : public bus::IFrameSource {
   std::vector<bus::CanFrame> frames_;
   FrameHandler handler_;
   FinishedHandler finished_;
-  double speed_ = 1.0;
+  std::atomic<double> speed_{1.0};
 
   std::atomic<bool> playing_{false};
+  std::atomic<bool> paused_{false};
   std::atomic<bool> stop_requested_{false};
+  std::atomic<bool> step_requested_{false};
+  std::atomic<bool> skip_requested_{false};
   std::thread thread_;
 
   mutable std::mutex mutex_;
   std::condition_variable wake_;
+  std::chrono::steady_clock::time_point pause_start_{};
+  std::chrono::nanoseconds paused_total_{0};
 };
 
 }  // namespace nba::replay

@@ -2,10 +2,40 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 #include "nba/replay/replay.h"
+
+namespace {
+
+bool waitFor(const std::function<bool()>& predicate, int timeout_ms = 2000) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (predicate()) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return predicate();
+}
+
+std::vector<nba::bus::CanFrame> makeFrames(int count, std::uint64_t step_ns) {
+  std::vector<nba::bus::CanFrame> frames(static_cast<std::size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    frames[static_cast<std::size_t>(i)].id =
+        static_cast<std::uint32_t>(0x100 + i);
+    frames[static_cast<std::size_t>(i)].dlc = 1;
+    frames[static_cast<std::size_t>(i)].timestamp_ns =
+        static_cast<std::uint64_t>(i) * step_ns;
+  }
+  return frames;
+}
+
+}  // namespace
 
 int main() {
   std::vector<nba::bus::CanFrame> frames(4);
@@ -70,6 +100,87 @@ int main() {
   if (fast_elapsed > elapsed_ms) {
     std::cerr << "faster replay took longer\n";
     return 5;
+  }
+
+  // Pause/resume.
+  {
+    nba::replay::Replay paused(makeFrames(6, 50000000ULL));
+    int count = 0;
+    paused.setFrameHandler([&](const nba::bus::CanFrame&) { ++count; });
+    if (!paused.play()) {
+      std::cerr << "pause test could not start\n";
+      return 10;
+    }
+    if (!waitFor([&]() { return count >= 1; })) {
+      std::cerr << "pause test did not deliver the first frame\n";
+      return 11;
+    }
+    paused.pause();
+    const int frozen = count;
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    if (count != frozen) {
+      std::cerr << "frames were delivered while paused\n";
+      return 12;
+    }
+    paused.resume();
+    if (!waitFor([&]() { return !paused.isPlaying(); })) {
+      std::cerr << "pause test did not finish\n";
+      return 13;
+    }
+    if (count != 6) {
+      std::cerr << "pause test lost frames: " << count << '\n';
+      return 14;
+    }
+  }
+
+  // Step and skip while paused.
+  {
+    nba::replay::Replay controlled(makeFrames(4, 100000000ULL));
+    std::vector<std::uint32_t> delivered;
+    controlled.setFrameHandler([&](const nba::bus::CanFrame& frame) {
+      delivered.push_back(frame.id);
+    });
+    if (!controlled.play()) {
+      std::cerr << "step test could not start\n";
+      return 20;
+    }
+    if (!waitFor([&]() { return delivered.size() >= 1; })) {
+      return 21;
+    }
+    controlled.pause();
+    const std::size_t afterFirst = delivered.size();
+
+    controlled.skip();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    if (delivered.size() != afterFirst) {
+      std::cerr << "skip delivered a frame\n";
+      return 22;
+    }
+
+    controlled.step();
+    if (!waitFor([&]() { return delivered.size() == afterFirst + 1; })) {
+      std::cerr << "step did not deliver a frame\n";
+      return 23;
+    }
+    if (!controlled.isPaused()) {
+      std::cerr << "step left playback running\n";
+      return 24;
+    }
+    // The first frame was delivered, the second was skipped, so the step
+    // delivers the third frame (0x102).
+    if (delivered.back() != 0x102) {
+      std::cerr << "skip/step delivered the wrong frame\n";
+      return 25;
+    }
+
+    controlled.resume();
+    if (!waitFor([&]() { return !controlled.isPlaying(); })) {
+      return 26;
+    }
+    if (delivered.size() != 3) {
+      std::cerr << "unexpected step/skip total: " << delivered.size() << '\n';
+      return 27;
+    }
   }
 
   return 0;

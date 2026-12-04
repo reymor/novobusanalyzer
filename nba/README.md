@@ -80,6 +80,9 @@ nba/build/linux-debug/ui/novo_bus_analyzer \
   --trace tests/data/can_trace.blf --speed 4
 ```
 
+The `Replay` menu also has pause/resume (`Ctrl+Space`), step
+(`Ctrl+Right`) and skip (`Ctrl+Left`).
+
 The same actions are available from the `File` menu. Replayed frames are
 interpreted through the loaded database: the message name appears in the
 `Name` column and decoded signal values in the `Signals` column.
