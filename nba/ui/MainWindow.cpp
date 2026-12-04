@@ -2,13 +2,16 @@
 
 #include <QAction>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMetaObject>
@@ -16,6 +19,8 @@
 #include <QStatusBar>
 #include <QTableView>
 #include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include <cstddef>
 #include <vector>
@@ -241,9 +246,11 @@ void MainWindow::createDocks() {
   dock->setObjectName(QStringLiteral("notificationsDock"));
 
   m_notificationModel = new NotificationModel(this);
+  m_notificationProxy = new NotificationFilterProxyModel(this);
+  m_notificationProxy->setSourceModel(m_notificationModel);
 
   m_notificationView = new QTableView(dock);
-  m_notificationView->setModel(m_notificationModel);
+  m_notificationView->setModel(m_notificationProxy);
   m_notificationView->setSelectionBehavior(QAbstractItemView::SelectRows);
   m_notificationView->setAlternatingRowColors(true);
   m_notificationView->verticalHeader()->setVisible(false);
@@ -253,7 +260,31 @@ void MainWindow::createDocks() {
   m_notificationView->horizontalHeader()->setSectionResizeMode(
       NotificationModel::Message, QHeaderView::Stretch);
 
-  dock->setWidget(m_notificationView);
+  auto* levelBox = new QComboBox(dock);
+  levelBox->addItem(tr("All notifications"));
+  levelBox->addItem(tr("Warnings and errors"));
+  levelBox->addItem(tr("Errors only"));
+  connect(levelBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          [this](int index) {
+            if (index == 1) {
+              m_notificationProxy->setMinimumLevel(NotificationLevel::Warning);
+            } else if (index == 2) {
+              m_notificationProxy->setMinimumLevel(NotificationLevel::Error);
+            } else {
+              m_notificationProxy->setMinimumLevel(NotificationLevel::Info);
+            }
+          });
+
+  auto* container = new QWidget(dock);
+  auto* layout = new QVBoxLayout(container);
+  auto* top = new QHBoxLayout;
+  top->addWidget(new QLabel(tr("Show:"), container));
+  top->addWidget(levelBox);
+  top->addStretch();
+  layout->addLayout(top);
+  layout->addWidget(m_notificationView);
+
+  dock->setWidget(container);
   addDockWidget(Qt::BottomDockWidgetArea, dock);
 }
 

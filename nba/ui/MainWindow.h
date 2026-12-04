@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "FrameTableModel.h"
+#include "NotificationFilterModel.h"
 #include "NotificationModel.h"
 #include "nba/bus/can_frame.h"
 #include "nba/bus/frame_source.h"
@@ -88,6 +89,7 @@ class MainWindow : public QMainWindow {
   FrameTableModel* m_frameModel = nullptr;
   QTableView* m_frameView = nullptr;
   NotificationModel* m_notificationModel = nullptr;
+  NotificationFilterProxyModel* m_notificationProxy = nullptr;
   QTableView* m_notificationView = nullptr;
 
   std::unique_ptr<nba::db::Database> m_database;

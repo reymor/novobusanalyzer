@@ -7,6 +7,8 @@ add_library(nba_ui_models STATIC
   FrameTableModel.h
   NotificationModel.cpp
   NotificationModel.h
+  NotificationFilterModel.cpp
+  NotificationFilterModel.h
 )
 target_include_directories(nba_ui_models PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}"

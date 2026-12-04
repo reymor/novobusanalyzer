@@ -44,6 +44,10 @@ QVariant NotificationModel::data(const QModelIndex& index, int role) const {
   }
   const NotificationEntry& entry = entries_[index.row()];
 
+  if (role == LevelRole) {
+    return static_cast<int>(entry.level);
+  }
+
   if (role == Qt::DisplayRole) {
     switch (index.column()) {
       case Time:

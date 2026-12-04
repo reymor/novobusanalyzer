@@ -32,6 +32,10 @@ class NotificationModel : public QAbstractTableModel {
     ColumnCount,
   };
 
+  enum Role {
+    LevelRole = Qt::UserRole + 1,
+  };
+
   explicit NotificationModel(QObject* parent = nullptr);
 
   int rowCount(const QModelIndex& parent = QModelIndex()) const override;

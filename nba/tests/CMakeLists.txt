@@ -56,6 +56,12 @@ add_test(NAME blf_writer COMMAND blf_writer_test)
 add_executable(log_check log_check.cpp)
 target_link_libraries(log_check PRIVATE nba::core)
 
+if(TARGET nba::ui_models)
+  add_executable(notification_filter_test notification_filter_test.cpp)
+  target_link_libraries(notification_filter_test PRIVATE nba::ui_models)
+  add_test(NAME notification_filter COMMAND notification_filter_test)
+endif()
+
 if(TARGET nba::socketcan)
   add_executable(can_interface_test can_interface_test.cpp)
   target_link_libraries(can_interface_test PRIVATE nba::socketcan)
