@@ -8,20 +8,19 @@
   "configurePresets": [
     {
       "name": "linux-debug",
-      "displayName": "Linux Debug (Qt 6.12.1)",
+      "displayName": "Linux Debug (Dear ImGui)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/linux-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_PREFIX_PATH": "${sourceDir}/../.deps/qt/6.12.1/gcc_64",
-        "NBA_BUILD_QT_GUI": "ON",
+        "NBA_BUILD_IMGUI_APP": "ON",
         "NBA_BUILD_TESTS": "ON",
         "NBA_ENABLE_SOCKETCAN": "ON"
       }
     },
     {
       "name": "linux-release",
-      "displayName": "Linux Release (Qt 6.12.1)",
+      "displayName": "Linux Release (Dear ImGui)",
       "inherits": "linux-debug",
       "binaryDir": "${sourceDir}/build/linux-release",
       "cacheVariables": {
@@ -30,19 +29,18 @@
     },
     {
       "name": "linux-core",
-      "displayName": "Linux core only (no Qt)",
+      "displayName": "Linux core only (no UI)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/linux-core",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "NBA_BUILD_QT_GUI": "OFF",
         "NBA_BUILD_IMGUI_APP": "OFF",
         "NBA_BUILD_TESTS": "ON"
       }
     },
     {
       "name": "linux-clang",
-      "displayName": "Linux Clang (Qt 6.12.1)",
+      "displayName": "Linux Clang (Dear ImGui)",
       "inherits": "linux-debug",
       "binaryDir": "${sourceDir}/build/linux-clang",
       "cacheVariables": {
@@ -50,25 +48,12 @@
       }
     },
     {
-      "name": "linux-imgui",
-      "displayName": "Linux with Dear ImGui prototype",
+      "name": "linux-prototype",
+      "displayName": "Linux with the Dear ImGui trace prototype",
       "inherits": "linux-debug",
-      "binaryDir": "${sourceDir}/build/linux-imgui",
+      "binaryDir": "${sourceDir}/build/linux-prototype",
       "cacheVariables": {
         "NBA_BUILD_IMGUI_PROTOTYPE": "ON"
-      }
-    },
-    {
-      "name": "linux-imgui-app",
-      "displayName": "Linux Dear ImGui application (no Qt)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/linux-imgui-app",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "NBA_BUILD_QT_GUI": "OFF",
-        "NBA_BUILD_IMGUI_APP": "ON",
-        "NBA_BUILD_IMGUI_PROTOTYPE": "OFF",
-        "NBA_BUILD_TESTS": "ON"
       }
     }
   ],
@@ -90,12 +75,8 @@
       "configurePreset": "linux-clang"
     },
     {
-      "name": "linux-imgui",
-      "configurePreset": "linux-imgui"
-    },
-    {
-      "name": "linux-imgui-app",
-      "configurePreset": "linux-imgui-app"
+      "name": "linux-prototype",
+      "configurePreset": "linux-prototype"
     }
   ],
   "testPresets": [
@@ -104,9 +85,13 @@
       "configurePreset": "linux-debug",
       "output": {
         "outputOnFailure": true
-      },
-      "environment": {
-        "QT_QPA_PLATFORM": "offscreen"
+      }
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
+      "output": {
+        "outputOnFailure": true
       }
     },
     {
@@ -119,26 +104,6 @@
     {
       "name": "linux-clang",
       "configurePreset": "linux-clang",
-      "output": {
-        "outputOnFailure": true
-      },
-      "environment": {
-        "QT_QPA_PLATFORM": "offscreen"
-      }
-    },
-    {
-      "name": "linux-imgui",
-      "configurePreset": "linux-imgui",
-      "output": {
-        "outputOnFailure": true
-      },
-      "environment": {
-        "QT_QPA_PLATFORM": "offscreen"
-      }
-    },
-    {
-      "name": "linux-imgui-app",
-      "configurePreset": "linux-imgui-app",
       "output": {
         "outputOnFailure": true
       }

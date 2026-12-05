@@ -1,23 +1,19 @@
 # Novo Bus Analyzer: portable tree
 
-This directory contains the cross-platform application. The primary UI is the
-**Dear ImGui application** under `imgui-app/`. The Qt application under `ui/`
-is kept as a reference until the ImGui app reaches parity, and the legacy MFC
-application under `../Sources/` is not part of this build.
+This directory contains the cross-platform C++ implementation. The UI is a
+Dear ImGui application (`imgui-app/`, SDL2 + OpenGL3). The legacy MFC
+application under `../Sources/` is not part of this build. The Qt reference UI
+has been retired.
 
-## Tooling (project-local)
+## Tooling
 
-Everything is installed inside the repository and is git-ignored:
-
-- `.venv/`: Python tools (`python-can`, `cantools`, `aqtinstall`)
-- `.deps/qt/6.12.1/gcc_64`: Qt 6.12.1
-
-From the repository root:
+Python is used only for test tooling (trace generation and parser oracles),
+never by the application:
 
 ```bash
+cd ..
 uv venv .venv
-uv pip install --python .venv/bin/python python-can cantools aqtinstall
-.venv/bin/python -m aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O .deps/qt
+uv pip install --python .venv/bin/python python-can cantools
 ```
 
 ## Configure, build, test
@@ -29,181 +25,86 @@ cmake --build --preset linux-debug
 ctest --preset linux-debug
 ```
 
-## Dear ImGui application
-
-The product UI is the Dear ImGui application (SDL2 + OpenGL3). It shares the
-portable core, drivers, readers, replay and logging with the Qt reference app.
+Run the application:
 
 ```bash
-cd nba
-cmake --preset linux-imgui-app
-cmake --build --preset linux-imgui-app
-./build/linux-imgui-app/imgui-app/novo_bus_analyzer_imgui
+./build/linux-debug/imgui-app/novo_bus_analyzer_imgui
 ```
 
-It provides:
+Presets:
 
-- frame table with DBF interpretation, hex ID filter and auto-scroll;
-- signal graph for any message/signal in the loaded database (`View > Signal graph`);
+- `linux-debug` — Dear ImGui application, tests and tools
+- `linux-release` — optimised build
+- `linux-clang` — build with `clang++`
+- `linux-core` — core and tests only, no UI
+- `linux-prototype` — additionally builds the standalone ImGui trace prototype
+
+## Features
+
+- frame table with DBF interpretation, hex-ID filter and auto-scroll;
+- signal graph for any message/signal (`View > Signal graph`);
 - notification table with severity filter;
-- database, ASC/BLF trace and recent-trace menus;
-- project save/load (`File > Save/Load project`, `.nba`) covering database, trace/source, filter, speed and graph selection;
+- database (`.dbf`), ASC/BLF trace and recent-trace menus;
+- project save/load (`.nba`) covering database, trace/source, filter, speed
+  and graph selection;
 - replay play/pause, step, skip, stop and speed;
-- SocketCAN connect/disconnect (`Bus` menu);
-- ASC/BLF logging (`File` menu);
-- layout/recent/speed persistence via its own config file and `imgui.ini`.
+- SocketCAN connect/disconnect (`Bus` menu), including CAN FD;
+- ASC/BLF logging, including CAN FD;
+- layout, recent traces and replay speed persistence.
 
-Command line options: `--trace`, `--database`, `--interface`, `--log`,
-`--project`, `--speed`, `--graph`, `--screenshot`, `--frames`, `--duration`,
-`--no-vsync`.
+Command line options:
 
-The Qt application remains available for reference:
-
-```bash
-cmake --build --preset linux-debug
-./build/linux-debug/ui/novo_bus_analyzer
 ```
-
-Other presets:
-
-- `linux-imgui-app`: Dear ImGui application without Qt
-- `linux-imgui`: Qt reference + ImGui app + ImGui prototype
-- `linux-release`: optimised build
-- `linux-core`: no UI, core and tests only
-- `linux-clang`: build with `clang++`
+--trace <file>        load and replay an ASC/BLF trace
+--database <file>     load a DBF database
+--interface <name>    connect SocketCAN (can0, vcan0, ...)
+--log <file>          start logging (ASC or BLF by extension)
+--project <file>      load a saved project
+--speed <x>           replay speed
+--graph               open the signal graph
+--screenshot <file>   save a BMP frame and exit
+--frames <n>          render n frames before exiting
+--duration <s>        run for s seconds and print average FPS
+--no-vsync            disable vsync (benchmarking)
+```
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `core/protocol` | Portable protocol definitions (`ICluster`, `IFrame`, ...) |
-| `core/include/nba/bus` | Portable CAN frame and driver interfaces |
+| `core/include/nba/bus` | CAN frame, driver and frame-source interfaces |
+| `core/include/nba/db` | Database model and DBF parser |
+| `core/include/nba/io` | ASC/BLF readers and writers |
+| `core/include/nba/filter` | CAN identifier filter |
+| `core/include/nba/replay` | Paced replay engine |
+| `core/include/nba/trace` | Thread-safe frame store |
+| `core/include/nba/project` | Project file serializer |
 | `core/include/nba/platform` | Portable support (`DynamicLibrary`, export macros) |
 | `drivers/simulation` | In-process CAN bus for tests and UI development |
 | `drivers/socketcan` | Linux SocketCAN driver (PCAN via `can0`, `vcan0`) |
-| `uimodels` | Qt table models used by the Qt reference app |
-| `ui` | Qt reference application |
-| `imgui-app` | Primary Dear ImGui application |
+| `imgui-app` | Application UI and file browser |
 | `tools/can_probe` | Command line CAN probe |
-| `tools/frame_bench` | Frame-model throughput benchmark |
-| `third_party/imgui` | Vendored Dear ImGui v1.93.1 (optional prototype only) |
-| `prototypes/imgui_trace` | Dear ImGui trace-view prototype (SDL2/OpenGL3) |
+| `tools/frame_bench` | Frame-store throughput benchmark |
+| `third_party/imgui` | Vendored Dear ImGui v1.93.1 |
+| `prototypes/imgui_trace` | Standalone ImGui trace prototype |
 | `tests` | C++ tests and test tooling |
 
-## Running the Qt shell
+## Logging and filtering
 
-```bash
-nba/build/linux-debug/ui/novo_bus_analyzer
-```
-
-The shell starts a simulation bus and adds a frame every 500 ms. Use
-`Simulation > Send test frame` to add a frame manually.
-
-Load a database and replay a trace from the command line:
-
-```bash
-nba/build/linux-debug/ui/novo_bus_analyzer \
-  --database ../Examples/TestAutomation/CAN_Database.dbf \
-  --trace tests/data/can_trace.asc
-```
-
-Record a replay to a log (ASC or BLF, by extension):
-
-```bash
-nba/build/linux-debug/ui/novo_bus_analyzer \
-  --trace tests/data/can_trace.asc --log /tmp/replay.blf
-```
-
-Replay faster or slower with `--speed`, or from the `Replay` menu:
-
-```bash
-nba/build/linux-debug/ui/novo_bus_analyzer \
-  --trace tests/data/can_trace.blf --speed 4
-```
-
-The `Replay` menu also has pause/resume (`Ctrl+Space`), step
-(`Ctrl+Right`) and skip (`Ctrl+Left`).
-
-Window layout, last directory, replay speed and the last five traces are
-persisted with `QSettings` (`~/.config/...` on Linux, the registry on
-Windows). The last traces are available under `File > Open recent trace`.
-
-The notification dock has a level selector (all / warnings and errors / errors
-only).
-
-The same actions are available from the `File` menu. Replayed frames are
-interpreted through the loaded database: the message name appears in the
-`Name` column and decoded signal values in the `Signals` column.
-
-Connect to SocketCAN (physical `can0` or virtual `vcan0`) from the `Bus`
-menu, or from the command line:
-
-```bash
-nba/build/linux-debug/ui/novo_bus_analyzer --interface vcan0
-```
-
-Frames received on the interface appear in the same view and are interpreted
-with the loaded database.
-
-Logging and filtering are in the `Logging` and `View` menus. Logs are written
-as Vector ASCII (`.asc`) or Vector binary (`.blf`), chosen by the file
-extension. The filter can keep or drop identifier ranges and can optionally
-also apply to logging.
-
-## Dear ImGui prototype
-
-The trace view is also prototyped with Dear ImGui (vendored v1.93.1, SDL2 +
-OpenGL3). It is optional and not part of the shipping application:
-
-```bash
-cmake --preset linux-imgui
-cmake --build --preset linux-imgui
-./build/linux-imgui/prototypes/imgui_trace/imgui_trace \
-  --trace tests/data/can_trace.asc
-```
-
-Useful options:
-
-- `--stress N` duplicates the trace to N frames for rendering tests.
-- `--no-vsync --duration S` prints the average FPS.
-- `--filter <hex>` filters by identifier.
-- `--screenshot <file.bmp>` saves a frame and exits.
-
-Measured on this machine with 200k frames and vsync off: **~3,100 FPS**. The
-prototype exists to compare immediate-mode rendering with the Qt model/view
-implementation before choosing the trace backend.
-
-## Benchmark
-
-```bash
-nba/build/linux-debug/tools/frame_bench/frame_bench 100000 \
-  ../Examples/TestAutomation/CAN_Database.dbf
-```
-
-It reports append and formatting throughput. On this machine (GCC 13,
-Release-like run of the debug build) it measures roughly 7 million frames/s
-appended and 2 million cells/s formatted. The Qt view only formats visible
-rows, so the effective display cost is far lower.
-
-Headless checks used by CTest:
-
-```bash
-QT_QPA_PLATFORM=offscreen nba/build/linux-debug/ui/novo_bus_analyzer --self-test
-QT_QPA_PLATFORM=offscreen nba/build/linux-debug/ui/novo_bus_analyzer --frames 3
-```
+Logs are written as Vector ASCII (`.asc`) or Vector binary (`.blf`), chosen by
+the file extension. Both formats support classic CAN and CAN FD. The filter can
+keep or drop identifier ranges and can optionally also apply to logging.
 
 ## Test traces
 
-`tests/data/generate_traces.py` writes a deterministic CAN trace as both
-Vector ASCII (`.asc`) and Vector Binary Logging (`.blf`). It is test tooling
-only; the application remains C++.
+`tests/data/generate_traces.py` writes a deterministic 606-frame CAN trace as
+both ASC and BLF. The C++ `blf_reader` test reads both and compares them frame
+by frame.
 
 ```bash
-.venv/bin/python nba/tests/data/generate_traces.py
+../.venv/bin/python tests/data/generate_traces.py
 ```
-
-The script writes the same frame sequence to both files. The C++ `blf_reader`
-test reads both and compares them frame by frame.
 
 ## vcan end to end
 
@@ -218,36 +119,49 @@ sudo ip link set up vcan0
 Receive in one terminal:
 
 ```bash
-nba/build/linux-debug/tools/can_probe/can_probe recv vcan0 10
+./build/linux-debug/tools/can_probe/can_probe recv vcan0 10
 ```
 
 The `vcan_loopback` CTest does the same automatically when `vcan0` exists and
-is skipped otherwise.
-
-Send the generated trace from another terminal:
+is skipped otherwise. Send the generated trace from another terminal:
 
 ```bash
-.venv/bin/python nba/tests/data/generate_traces.py --send vcan0
+../.venv/bin/python tests/data/generate_traces.py --send vcan0
 ```
 
-Send a single frame:
+Send a single frame, or a CAN FD frame:
 
 ```bash
-nba/build/linux-debug/tools/can_probe/can_probe send vcan0 123 1122334455667788
+./build/linux-debug/tools/can_probe/can_probe send vcan0 123 1122334455667788
+./build/linux-debug/tools/can_probe/can_probe send can0 456 000102030405060708090A0B0C0D0E0F --fd --brs
 ```
 
-CAN FD is supported on SocketCAN, in ASC and in BLF logs:
-
-```bash
-nba/build/linux-debug/tools/can_probe/can_probe send can0 456 000102030405060708090A0B0C0D0E0F --fd --brs
-```
-
-ASC logs use the `CANFD` line format; BLF uses CAN FD objects. Both are read
-back by the corresponding reader.
-
-The physical PCAN adapter is exposed as `can0` by the `peak_usb` kernel
-module. Bring it up with the bitrate of the network under test:
+The physical PCAN adapter is exposed as `can0` by the `peak_usb` kernel module:
 
 ```bash
 sudo ip link set can0 up type can bitrate 500000
 ```
+
+## Benchmark
+
+```bash
+./build/linux-debug/tools/frame_bench/frame_bench 100000 \
+  ../Examples/TestAutomation/CAN_Database.dbf
+```
+
+It reports frame-store append and lazy formatting throughput; signal decoding
+is included when a DBF is supplied.
+
+## Dear ImGui prototype
+
+The standalone prototype remains available for rendering experiments:
+
+```bash
+cmake --preset linux-prototype
+cmake --build --preset linux-prototype
+./build/linux-prototype/prototypes/imgui_trace/imgui_trace \
+  --trace tests/data/can_trace.asc
+```
+
+Options: `--stress N`, `--no-vsync --duration S`, `--filter <hex>`,
+`--screenshot <file.bmp>`.

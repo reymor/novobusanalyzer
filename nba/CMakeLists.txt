@@ -5,7 +5,6 @@ project(NovoBusAnalyzer LANGUAGES CXX)
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
-option(NBA_BUILD_QT_GUI "Build the Qt 6 application" OFF)
 option(NBA_BUILD_IMGUI_APP "Build the Dear ImGui application" ON)
 option(NBA_BUILD_TESTS "Build unit tests" ON)
 option(NBA_BUILD_TOOLS "Build command line tools" ON)
@@ -36,17 +35,9 @@ if(NBA_BUILD_IMGUI_PROTOTYPE)
   add_subdirectory(prototypes/imgui_trace)
 endif()
 
-if(NBA_BUILD_QT_GUI)
-  add_subdirectory(uimodels)
-endif()
-
 if(NBA_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
-endif()
-
-if(NBA_BUILD_QT_GUI)
-  add_subdirectory(ui)
 endif()
 
 if(NBA_BUILD_TOOLS)
