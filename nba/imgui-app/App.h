@@ -1,0 +1,134 @@
+#ifndef NBA_IMGUI_APP_APP_H_
+#define NBA_IMGUI_APP_APP_H_
+
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "FileDialog.h"
+#include "nba/bus/frame_source.h"
+#include "nba/db/database.h"
+#include "nba/filter/can_filter.h"
+#include "nba/io/trace_writer.h"
+#include "nba/trace/frame_store.h"
+
+union SDL_Event;
+
+namespace nba::drivers {
+class SimulationDriver;
+#if defined(NBA_HAS_SOCKETCAN)
+class SocketCanDriver;
+#endif
+}  // namespace nba::drivers
+
+namespace nba::replay {
+class Replay;
+}
+
+enum class NotificationLevel {
+  Info = 0,
+  Warning,
+  Error,
+};
+
+struct Notification {
+  std::string time;
+  NotificationLevel level = NotificationLevel::Info;
+  std::string text;
+};
+
+class App {
+ public:
+  App();
+  ~App();
+
+  App(const App&) = delete;
+  App& operator=(const App&) = delete;
+
+  void handleEvent(const SDL_Event& event);
+  void draw();
+
+  bool quitRequested() const { return quit_; }
+
+  void loadDatabase(const std::string& path);
+  void loadTrace(const std::string& path, double speed = 1.0);
+  void connectSocketCan(const std::string& interface);
+  void startSimulation();
+  bool startLogging(const std::string& path);
+  void stopLogging();
+
+ private:
+  struct Config {
+    std::string last_directory;
+    std::vector<std::string> recent_traces;
+    double replay_speed = 1.0;
+  };
+
+  void loadConfig();
+  void saveConfig();
+  std::string configPath() const;
+
+  void drawMenuBar();
+  void drawMainArea();
+  void drawFrameTable();
+  void drawNotifications();
+  void drawFilterDialog();
+  void drawAboutDialog();
+  void drawDemoTraffic();
+
+  void stopActiveSource();
+  void stopReplay();
+  void addRecentTrace(const std::string& path);
+  void notify(NotificationLevel level, const std::string& text);
+  void drainNotifications();
+
+  void openDatabaseDialog();
+  void openTraceDialog();
+  void startLoggingDialog();
+  void applyFilter();
+  void rebuildVisibleFrames();
+
+  nba::trace::FrameStore frames_;
+  nba::db::Database database_;
+  bool has_database_ = false;
+  std::string database_name_;
+
+  std::unique_ptr<nba::drivers::SimulationDriver> simulation_;
+#if defined(NBA_HAS_SOCKETCAN)
+  std::unique_ptr<nba::drivers::SocketCanDriver> socketcan_;
+#endif
+  std::unique_ptr<nba::replay::Replay> replay_;
+  nba::bus::IFrameSource* active_source_ = nullptr;
+  std::unique_ptr<nba::io::ITraceWriter> logger_;
+  std::string log_path_;
+
+  nba::filter::CanFilter filter_;
+  bool filter_logging_ = false;
+  char filter_text_[256] = {};
+  int filter_mode_ = 0;
+  int filter_revision_ = 0;
+  std::string filter_cache_;
+  std::vector<std::size_t> visible_;
+
+  std::mutex notifications_mutex_;
+  std::deque<Notification> pending_notifications_;
+  std::deque<Notification> notifications_;
+  int notification_level_filter_ = 0;
+
+  Config config_;
+  FileDialog file_dialog_;
+
+  std::string source_name_ = "none";
+  bool quit_ = false;
+  bool show_about_ = false;
+  bool show_filter_ = false;
+  bool auto_scroll_ = true;
+
+  std::uint64_t last_demo_ticks_ = 0;
+  std::uint32_t demo_counter_ = 0;
+};
+
+#endif  // NBA_IMGUI_APP_APP_H_

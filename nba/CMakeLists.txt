@@ -6,6 +6,7 @@ project(NovoBusAnalyzer LANGUAGES CXX)
 # Options
 # ---------------------------------------------------------------------------
 option(NBA_BUILD_QT_GUI "Build the Qt 6 application" OFF)
+option(NBA_BUILD_IMGUI_APP "Build the Dear ImGui application" ON)
 option(NBA_BUILD_TESTS "Build unit tests" ON)
 option(NBA_BUILD_TOOLS "Build command line tools" ON)
 option(NBA_ENABLE_SOCKETCAN "Build the Linux SocketCAN driver" ON)
@@ -21,16 +22,23 @@ endif()
 
 add_subdirectory(core)
 
-if(NBA_BUILD_IMGUI_PROTOTYPE)
+if(NBA_BUILD_IMGUI_APP OR NBA_BUILD_IMGUI_PROTOTYPE)
   add_subdirectory(third_party/imgui)
+endif()
+
+add_subdirectory(drivers)
+
+if(NBA_BUILD_IMGUI_APP)
+  add_subdirectory(imgui-app)
+endif()
+
+if(NBA_BUILD_IMGUI_PROTOTYPE)
   add_subdirectory(prototypes/imgui_trace)
 endif()
 
 if(NBA_BUILD_QT_GUI)
   add_subdirectory(uimodels)
 endif()
-
-add_subdirectory(drivers)
 
 if(NBA_BUILD_TESTS)
   enable_testing()

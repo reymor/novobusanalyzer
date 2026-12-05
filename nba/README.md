@@ -1,8 +1,9 @@
 # Novo Bus Analyzer: portable tree
 
-This directory contains the cross-platform application. The legacy MFC
-application under `../Sources/` is kept as a reference and is not part of this
-build.
+This directory contains the cross-platform application. The primary UI is the
+**Dear ImGui application** under `imgui-app/`. The Qt application under `ui/`
+is kept as a reference until the ImGui app reaches parity, and the legacy MFC
+application under `../Sources/` is not part of this build.
 
 ## Tooling (project-local)
 
@@ -28,10 +29,44 @@ cmake --build --preset linux-debug
 ctest --preset linux-debug
 ```
 
+## Dear ImGui application
+
+The product UI is the Dear ImGui application (SDL2 + OpenGL3). It shares the
+portable core, drivers, readers, replay and logging with the Qt reference app.
+
+```bash
+cd nba
+cmake --preset linux-imgui-app
+cmake --build --preset linux-imgui-app
+./build/linux-imgui-app/imgui-app/novo_bus_analyzer_imgui
+```
+
+It provides:
+
+- frame table with DBF interpretation, hex ID filter and auto-scroll;
+- notification table with severity filter;
+- database, ASC/BLF trace and recent-trace menus;
+- replay play/pause, step, skip, stop and speed;
+- SocketCAN connect/disconnect (`Bus` menu);
+- ASC/BLF logging (`File` menu);
+- layout/recent/speed persistence via its own config file and `imgui.ini`.
+
+Command line options: `--trace`, `--database`, `--interface`, `--log`,
+`--speed`, `--screenshot`, `--frames`, `--duration`, `--no-vsync`.
+
+The Qt application remains available for reference:
+
+```bash
+cmake --build --preset linux-debug
+./build/linux-debug/ui/novo_bus_analyzer
+```
+
 Other presets:
 
+- `linux-imgui-app`: Dear ImGui application without Qt
+- `linux-imgui`: Qt reference + ImGui app + ImGui prototype
 - `linux-release`: optimised build
-- `linux-core`: no Qt, core and tests only
+- `linux-core`: no UI, core and tests only
 - `linux-clang`: build with `clang++`
 
 ## Layout
@@ -43,8 +78,9 @@ Other presets:
 | `core/include/nba/platform` | Portable support (`DynamicLibrary`, export macros) |
 | `drivers/simulation` | In-process CAN bus for tests and UI development |
 | `drivers/socketcan` | Linux SocketCAN driver (PCAN via `can0`, `vcan0`) |
-| `uimodels` | Qt table models shared by the app and tools (`FrameTableModel`, `NotificationModel`) |
-| `ui` | Qt 6 application |
+| `uimodels` | Qt table models used by the Qt reference app |
+| `ui` | Qt reference application |
+| `imgui-app` | Primary Dear ImGui application |
 | `tools/can_probe` | Command line CAN probe |
 | `tools/frame_bench` | Frame-model throughput benchmark |
 | `third_party/imgui` | Vendored Dear ImGui v1.93.1 (optional prototype only) |

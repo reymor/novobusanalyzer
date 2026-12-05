@@ -36,6 +36,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "NBA_BUILD_QT_GUI": "OFF",
+        "NBA_BUILD_IMGUI_APP": "OFF",
         "NBA_BUILD_TESTS": "ON"
       }
     },
@@ -55,6 +56,19 @@
       "binaryDir": "${sourceDir}/build/linux-imgui",
       "cacheVariables": {
         "NBA_BUILD_IMGUI_PROTOTYPE": "ON"
+      }
+    },
+    {
+      "name": "linux-imgui-app",
+      "displayName": "Linux Dear ImGui application (no Qt)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-imgui-app",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "NBA_BUILD_QT_GUI": "OFF",
+        "NBA_BUILD_IMGUI_APP": "ON",
+        "NBA_BUILD_IMGUI_PROTOTYPE": "OFF",
+        "NBA_BUILD_TESTS": "ON"
       }
     }
   ],
@@ -78,6 +92,10 @@
     {
       "name": "linux-imgui",
       "configurePreset": "linux-imgui"
+    },
+    {
+      "name": "linux-imgui-app",
+      "configurePreset": "linux-imgui-app"
     }
   ],
   "testPresets": [
@@ -116,6 +134,13 @@
       },
       "environment": {
         "QT_QPA_PLATFORM": "offscreen"
+      }
+    },
+    {
+      "name": "linux-imgui-app",
+      "configurePreset": "linux-imgui-app",
+      "output": {
+        "outputOnFailure": true
       }
     }
   ]
