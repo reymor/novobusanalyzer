@@ -20,8 +20,8 @@ add_library(nba_core STATIC
   src/blf_writer.cpp
   src/trace_reader.cpp
   src/trace_writer.cpp
-  src/asc_writer.cpp
   src/can_filter.cpp
+  src/frame_store.cpp
   src/replay.cpp
 )
 target_include_directories(nba_core PUBLIC

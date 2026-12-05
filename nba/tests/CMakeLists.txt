@@ -28,6 +28,13 @@ add_executable(replay_test replay_test.cpp)
 target_link_libraries(replay_test PRIVATE nba::core)
 add_test(NAME replay COMMAND replay_test)
 
+add_executable(frame_store_test frame_store_test.cpp)
+target_link_libraries(frame_store_test PRIVATE nba::core)
+target_compile_definitions(frame_store_test PRIVATE
+  NBA_REPO_ROOT="${CMAKE_SOURCE_DIR}/.."
+)
+add_test(NAME frame_store COMMAND frame_store_test)
+
 add_executable(blf_reader_test blf_reader_test.cpp)
 target_link_libraries(blf_reader_test PRIVATE nba::core)
 target_compile_definitions(blf_reader_test PRIVATE
