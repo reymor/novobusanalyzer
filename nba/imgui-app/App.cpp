@@ -11,6 +11,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <string>
 #include <utility>
 #include <vector>
@@ -157,6 +158,14 @@ ImVec4 levelColor(NotificationLevel level) {
 App::App() {
   loadConfig();
   frames_.setMaximumRows(200000);
+  uds_.setSender([this](const nba::bus::CanFrame& frame) {
+    return tx_driver_ != nullptr && tx_driver_->send(frame);
+  });
+  uds_.setResponseHandler(
+      [this](const nba::uds::Response& response) {
+        handleUdsResponse(response);
+      });
+  initDiagnostics();
   startSimulation();
   notify(NotificationLevel::Info, "Novo Bus Analyzer started.");
 }
@@ -274,8 +283,10 @@ void App::startSimulation() {
   }
 
   simulation_ = std::make_unique<nba::drivers::SimulationDriver>();
-  simulation_->setFrameHandler(
-      [this](const nba::bus::CanFrame& frame) { frames_.push(frame); });
+  simulation_->setFrameHandler([this](const nba::bus::CanFrame& frame) {
+    uds_.onFrame(frame, SDL_GetTicks64());
+    frames_.push(frame);
+  });
 
   nba::bus::CanChannelConfig config;
   config.interface_name = "simulation";
@@ -383,8 +394,10 @@ void App::connectSocketCan(const std::string& interface) {
   }
 
   auto driver = std::make_unique<nba::drivers::SocketCanDriver>();
-  driver->setFrameHandler(
-      [this](const nba::bus::CanFrame& frame) { frames_.push(frame); });
+  driver->setFrameHandler([this](const nba::bus::CanFrame& frame) {
+    uds_.onFrame(frame, SDL_GetTicks64());
+    frames_.push(frame);
+  });
 
   nba::bus::CanChannelConfig config;
   config.interface_name = interface;
@@ -759,6 +772,11 @@ void App::drawMenuBar() {
 
   if (ImGui::BeginMenu("Transmit")) {
     ImGui::MenuItem("CAN IG", nullptr, &show_ig_);
+    ImGui::EndMenu();
+  }
+
+  if (ImGui::BeginMenu("Diagnostics")) {
+    ImGui::MenuItem("Diagnostic Console", nullptr, &show_diagnostics_);
     ImGui::EndMenu();
   }
 
@@ -1532,6 +1550,374 @@ void App::drawIgWindow() {
   ImGui::End();
 }
 
+void App::initDiagnostics() {
+  auto add = [this](const std::string& group, const std::string& name,
+                    std::initializer_list<std::uint8_t> bytes,
+                    const std::string& unit = std::string()) {
+    DiagItem item;
+    item.group = group;
+    item.name = name;
+    item.request.assign(bytes);
+    item.unit = unit;
+    diag_items_.push_back(std::move(item));
+  };
+
+  add("Diagnostic Session", "Default session", {0x10, 0x01});
+  add("Diagnostic Session", "Extended session", {0x10, 0x03});
+  add("Diagnostic Session", "Programming session", {0x10, 0x02});
+
+  add("ECU Reset", "Hard reset", {0x11, 0x01});
+  add("ECU Reset", "Soft reset", {0x11, 0x03});
+
+  add("Read Data", "VIN", {0x22, 0xF1, 0x90}, "ASCII");
+  add("Read Data", "Spare part number", {0x22, 0xF1, 0x87}, "ASCII");
+  add("Read Data", "ECU serial number", {0x22, 0xF1, 0x8C}, "ASCII");
+  add("Read Data", "Boot software version", {0x22, 0xF1, 0x88}, "ASCII");
+
+  std::vector<std::uint8_t> write_vin{0x2E, 0xF1, 0x90};
+  write_vin.resize(3 + 17, 0x00);
+  DiagItem vin;
+  vin.group = "Write Data";
+  vin.name = "Write VIN";
+  vin.request = write_vin;
+  diag_items_.push_back(vin);
+
+  add("Routine Control", "Erase memory", {0x31, 0x01, 0xFF, 0x00});
+  add("Routine Control", "Check programming", {0x31, 0x01, 0xFF, 0x01});
+
+  add("Security Access", "Request seed", {0x27, 0x01});
+  add("Security Access", "Send key", {0x27, 0x02, 0x00, 0x00, 0x00, 0x00});
+
+  add("Tester Present", "Tester present", {0x3E, 0x00});
+
+  add("Custom", "Custom request", {});
+
+  diag_selected_ = 0;
+  selectDiagItem(0);
+}
+
+void App::selectDiagItem(int index) {
+  if (index < 0 || index >= static_cast<int>(diag_items_.size())) {
+    return;
+  }
+  diag_selected_ = index;
+  const std::string text =
+      nba::uds::bytesToHex(diag_items_[static_cast<std::size_t>(index)].request,
+                           false);
+  std::snprintf(diag_request_edit_, sizeof(diag_request_edit_), "%s",
+                text.c_str());
+}
+
+void App::sendDiagItem(int index) {
+  if (index < 0 || index >= static_cast<int>(diag_items_.size())) {
+    return;
+  }
+  DiagItem& item = diag_items_[static_cast<std::size_t>(index)];
+
+  if (tx_driver_ == nullptr) {
+    addDiagTrace(item.name, "Tx", "No transmit driver");
+    return;
+  }
+
+  std::vector<std::uint8_t> request = item.request;
+  if (index == diag_selected_) {
+    std::vector<std::uint8_t> parsed;
+    if (!diag_request_edit_[0] ||
+        !nba::uds::parseHex(diag_request_edit_, parsed) || parsed.empty()) {
+      addDiagTrace(item.name, "Tx", "Invalid request");
+      return;
+    }
+    item.request = parsed;
+    request = parsed;
+  }
+  if (request.empty()) {
+    addDiagTrace(item.name, "Tx", "Empty request");
+    return;
+  }
+  if (uds_.busy()) {
+    addDiagTrace(item.name, "Tx", "UDS busy");
+    return;
+  }
+
+  nba::uds::Config config;
+  config.request_id = static_cast<std::uint32_t>(diag_req_id_);
+  config.response_id = static_cast<std::uint32_t>(diag_resp_id_);
+  config.extended_id = diag_extended_id_;
+  config.p2_ms = static_cast<std::uint32_t>(diag_p2_ms_ > 0 ? diag_p2_ms_ : 1);
+  config.p2_extended_ms = config.p2_ms * 5;
+  config.st_min_ms = static_cast<std::uint8_t>(
+      diag_stmin_ms_ < 0 ? 0 : (diag_stmin_ms_ > 255 ? 255 : diag_stmin_ms_));
+  config.block_size = static_cast<std::uint8_t>(
+      diag_block_size_ < 0 ? 0 : (diag_block_size_ > 255 ? 255 : diag_block_size_));
+  config.tester_present = diag_tester_present_;
+  uds_.setConfig(config);
+
+  const Uint64 now = SDL_GetTicks64();
+  diag_pending_item_ = index;
+  item.last_send_ms = now;
+  if (!uds_.request(request, now)) {
+    diag_pending_item_ = -1;
+    addDiagTrace(item.name, "Tx", "Request rejected");
+    return;
+  }
+  addDiagTrace(item.name, "Tx",
+               std::string(nba::uds::serviceName(request[0])) + "  " +
+                   nba::uds::bytesToHex(request, false));
+}
+
+void App::addDiagTrace(const std::string& feature,
+                       const std::string& message,
+                       const std::string& content) {
+  DiagTrace trace;
+  trace.time = nowTime();
+  trace.feature = feature;
+  trace.message = message;
+  trace.content = content;
+  diag_trace_.push_back(std::move(trace));
+  while (diag_trace_.size() > 2000) {
+    diag_trace_.pop_front();
+  }
+}
+
+void App::handleUdsResponse(const nba::uds::Response& response) {
+  DiagItem* item = nullptr;
+  if (diag_pending_item_ >= 0 &&
+      diag_pending_item_ < static_cast<int>(diag_items_.size())) {
+    item = &diag_items_[static_cast<std::size_t>(diag_pending_item_)];
+  }
+  const std::string feature = item != nullptr ? item->name : "UDS";
+
+  if (response.result == nba::uds::Result::Timeout) {
+    addDiagTrace(feature, "Rx", "Timeout");
+    if (item != nullptr) {
+      item->value = "Timeout";
+    }
+    diag_pending_item_ = -1;
+    return;
+  }
+  if (response.result == nba::uds::Result::Negative) {
+    const std::string text = nba::uds::nrcText(response.nrc);
+    addDiagTrace(feature, "Rx",
+                 nba::uds::bytesToHex(response.data, false) + "  " + text);
+    if (item != nullptr) {
+      item->value = text;
+    }
+    diag_pending_item_ = -1;
+    return;
+  }
+
+  addDiagTrace(feature, "Rx",
+               nba::uds::bytesToHex(response.data, false));
+  if (item != nullptr) {
+    std::string value = "OK";
+    if (response.sid == 0x62 && response.data.size() >= 3) {
+      const std::vector<std::uint8_t> payload(response.data.begin() + 3,
+                                              response.data.end());
+      bool printable = !payload.empty();
+      for (std::uint8_t byte : payload) {
+        if (byte < 0x20 || byte > 0x7E) {
+          printable = false;
+          break;
+        }
+      }
+      value = printable ? std::string(payload.begin(), payload.end())
+                        : nba::uds::bytesToHex(payload, false);
+    }
+    item->value = value;
+  }
+  diag_pending_item_ = -1;
+}
+
+void App::sendRawDiagnostic(const std::string& hex) {
+  std::vector<std::uint8_t> pdu;
+  if (!nba::uds::parseHex(hex, pdu) || pdu.empty()) {
+    addDiagTrace("CLI", "Tx", "Invalid request");
+    return;
+  }
+  if (tx_driver_ == nullptr) {
+    addDiagTrace("CLI", "Tx", "No transmit driver");
+    return;
+  }
+  if (uds_.busy()) {
+    addDiagTrace("CLI", "Tx", "UDS busy");
+    return;
+  }
+
+  nba::uds::Config config;
+  config.request_id = static_cast<std::uint32_t>(diag_req_id_);
+  config.response_id = static_cast<std::uint32_t>(diag_resp_id_);
+  config.extended_id = diag_extended_id_;
+  config.p2_ms = static_cast<std::uint32_t>(diag_p2_ms_ > 0 ? diag_p2_ms_ : 1);
+  config.p2_extended_ms = config.p2_ms * 5;
+  config.st_min_ms = static_cast<std::uint8_t>(
+      diag_stmin_ms_ < 0 ? 0 : (diag_stmin_ms_ > 255 ? 255 : diag_stmin_ms_));
+  config.block_size = static_cast<std::uint8_t>(
+      diag_block_size_ < 0 ? 0 : (diag_block_size_ > 255 ? 255 : diag_block_size_));
+  config.tester_present = diag_tester_present_;
+  uds_.setConfig(config);
+
+  diag_pending_item_ = -1;
+  if (uds_.request(pdu, SDL_GetTicks64())) {
+    addDiagTrace("CLI", "Tx", nba::uds::bytesToHex(pdu, false));
+  } else {
+    addDiagTrace("CLI", "Tx", "Request rejected");
+  }
+}
+
+void App::drawDiagnostics() {
+  if (!show_diagnostics_) {
+    return;
+  }
+  ImGui::SetNextWindowSize(ImVec2(1080, 680), ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin("Diagnostic Console", &show_diagnostics_)) {
+    ImGui::End();
+    return;
+  }
+
+  const char* tx_name = "none";
+  if (tx_driver_ != nullptr) {
+    tx_name = active_source_ == simulation_.get() ? "simulation" : "socketcan";
+  }
+  ImGui::Text("Transmit on: %s", tx_name);
+  ImGui::SameLine();
+  ImGui::TextDisabled("(UDS / ISO-TP)");
+  ImGui::Separator();
+
+  unsigned int request_id = static_cast<unsigned int>(diag_req_id_);
+  unsigned int response_id = static_cast<unsigned int>(diag_resp_id_);
+  ImGui::SetNextItemWidth(110);
+  if (ImGui::InputScalar("Req ID", ImGuiDataType_U32, &request_id, nullptr,
+                         nullptr, "%03X")) {
+    diag_req_id_ = static_cast<int>(request_id);
+  }
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(110);
+  if (ImGui::InputScalar("Resp ID", ImGuiDataType_U32, &response_id, nullptr,
+                         nullptr, "%03X")) {
+    diag_resp_id_ = static_cast<int>(response_id);
+  }
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(80);
+  ImGui::InputInt("P2", &diag_p2_ms_, 0, 0);
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(70);
+  ImGui::InputInt("STmin", &diag_stmin_ms_, 0, 0);
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(60);
+  ImGui::InputInt("BS", &diag_block_size_, 0, 0);
+  ImGui::SameLine();
+  ImGui::Checkbox("Extended", &diag_extended_id_);
+  ImGui::SameLine();
+  ImGui::Checkbox("Tester present", &diag_tester_present_);
+
+  nba::uds::Config config;
+  config.request_id = static_cast<std::uint32_t>(diag_req_id_);
+  config.response_id = static_cast<std::uint32_t>(diag_resp_id_);
+  config.extended_id = diag_extended_id_;
+  config.p2_ms = static_cast<std::uint32_t>(diag_p2_ms_ > 0 ? diag_p2_ms_ : 1);
+  config.p2_extended_ms = config.p2_ms * 5;
+  config.st_min_ms = static_cast<std::uint8_t>(
+      diag_stmin_ms_ < 0 ? 0 : (diag_stmin_ms_ > 255 ? 255 : diag_stmin_ms_));
+  config.block_size = static_cast<std::uint8_t>(
+      diag_block_size_ < 0 ? 0 : (diag_block_size_ > 255 ? 255 : diag_block_size_));
+  config.tester_present = diag_tester_present_;
+  uds_.setConfig(config);
+
+  ImGui::BeginChild("##diag_tree", ImVec2(300, 360), ImGuiChildFlags_Borders);
+  std::string current_group;
+  bool group_open = false;
+  for (int i = 0; i < static_cast<int>(diag_items_.size()); ++i) {
+    const DiagItem& item = diag_items_[static_cast<std::size_t>(i)];
+    if (item.group != current_group) {
+      if (!current_group.empty() && group_open) {
+        ImGui::TreePop();
+      }
+      current_group = item.group;
+      group_open = ImGui::TreeNodeEx(current_group.c_str(),
+                                     ImGuiTreeNodeFlags_SpanAvailWidth |
+                                         ImGuiTreeNodeFlags_DefaultOpen);
+    }
+    if (!group_open) {
+      continue;
+    }
+    ImGui::PushID(i);
+    if (ImGui::Selectable(item.name.c_str(), diag_selected_ == i)) {
+      selectDiagItem(i);
+    }
+    ImGui::PopID();
+  }
+  if (!current_group.empty() && group_open) {
+    ImGui::TreePop();
+  }
+  ImGui::EndChild();
+
+  ImGui::SameLine();
+  ImGui::BeginChild("##diag_details", ImVec2(0, 360),
+                    ImGuiChildFlags_Borders);
+  if (diag_selected_ >= 0 &&
+      diag_selected_ < static_cast<int>(diag_items_.size())) {
+    DiagItem& item = diag_items_[static_cast<std::size_t>(diag_selected_)];
+    ImGui::Text("%s / %s", item.group.c_str(), item.name.c_str());
+    ImGui::InputTextMultiline("##request", diag_request_edit_,
+                              sizeof(diag_request_edit_), ImVec2(-1, 64));
+    ImGui::Checkbox("Cycle", &item.cycle);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(90);
+    ImGui::InputInt("ms", &item.cycle_ms, 0, 0);
+    if (ImGui::Button("Send")) {
+      sendDiagItem(diag_selected_);
+    }
+    if (diag_pending_item_ == diag_selected_) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("waiting for response...");
+    }
+    ImGui::Separator();
+    ImGui::Text("Request: %s",
+                nba::uds::bytesToHex(item.request, false).c_str());
+    ImGui::Text("Value: %s %s", item.value.c_str(), item.unit.c_str());
+  } else {
+    ImGui::TextDisabled("Select a diagnostic item.");
+  }
+  ImGui::EndChild();
+
+  ImGui::BeginChild("##diag_trace", ImVec2(0, 200), ImGuiChildFlags_Borders);
+  const ImGuiTableFlags trace_flags =
+      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+      ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+  if (ImGui::BeginTable("##diag_trace_table", 4, trace_flags)) {
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 90.0F);
+    ImGui::TableSetupColumn("Feature", ImGuiTableColumnFlags_WidthFixed,
+                            150.0F);
+    ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch,
+                            3.0F);
+    ImGui::TableSetupColumn("Content", ImGuiTableColumnFlags_WidthStretch,
+                            3.0F);
+    ImGui::TableHeadersRow();
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(diag_trace_.size()));
+    while (clipper.Step()) {
+      for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+        const DiagTrace& entry =
+            diag_trace_[static_cast<std::size_t>(row)];
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(entry.time.c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(entry.feature.c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(entry.message.c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(entry.content.c_str());
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::EndChild();
+
+  ImGui::End();
+}
+
 void App::drawFilterDialog() {
   if (show_filter_) {
     ImGui::OpenPopup("Message filter");
@@ -1600,6 +1986,21 @@ void App::draw() {
   });
   drainNotifications();
   drawDemoTraffic();
+  uds_.tick(SDL_GetTicks64());
+
+  if (tx_driver_ != nullptr) {
+    const Uint64 diag_now = SDL_GetTicks64();
+    for (int i = 0; i < static_cast<int>(diag_items_.size()); ++i) {
+      DiagItem& item = diag_items_[static_cast<std::size_t>(i)];
+      if (!item.cycle || item.cycle_ms <= 0 || uds_.busy()) {
+        continue;
+      }
+      if (diag_now - item.last_send_ms >=
+          static_cast<std::uint64_t>(item.cycle_ms)) {
+        sendDiagItem(i);
+      }
+    }
+  }
 
   if (tx_driver_ != nullptr) {
     const Uint64 now = SDL_GetTicks64();
@@ -1639,6 +2040,7 @@ void App::draw() {
 
   drawSignalGraph();
   drawIgWindow();
+  drawDiagnostics();
   drawFilterDialog();
   drawAboutDialog();
   file_dialog_.draw();

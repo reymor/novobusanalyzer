@@ -47,6 +47,9 @@ Presets:
 - **CAN IG / transmit window** (`Transmit > CAN IG`): add database messages,
   periodic or manual triggers, per-signal raw/step/increment generator,
   physical values and a data-byte editor;
+- **diagnostic console** (`Diagnostics > Diagnostic Console`): UDS/ISO-TP
+  requests, built-in services, configurable IDs/timings, cycle requests and a
+  request/response trace;
 - signal graph for any message/signal (`View > Signal graph`);
 - notification table with severity filter;
 - database (`.dbf`), ASC/BLF trace and recent-trace menus;
@@ -71,6 +74,8 @@ Command line options:
 --ig                  open the CAN IG window
 --ig-message <n>      add database message n to the CAN IG
 --ig-run              enable periodic sending for the last CAN IG message
+--diag                open the diagnostic console
+--diag-request <hex>  send a UDS request at startup
 --screenshot <file>   save a BMP frame and exit
 --frames <n>          render n frames before exiting
 --duration <s>        run for s seconds and print average FPS
@@ -123,6 +128,37 @@ transmit path. Quick check on the virtual bus:
 
 `--ig-run` enables the last added message with a 100 ms period and increments
 the first signal's raw value on every send.
+
+## Diagnostics (UDS)
+
+`Diagnostics > Diagnostic Console` is a UDS client over ISO-TP:
+
+- request/response CAN IDs, P2 timeout, STmin, block size, 29-bit IDs and
+  tester-present;
+- built-in services: diagnostic session, ECU reset, read/write DID, routine
+  control, security access and tester present;
+- editable request bytes, per-item cycle time, response value and a
+  request/response trace;
+- ISO-TP single and multi-frame transfers, flow control, `0x78` response
+  pending and NRC descriptions.
+
+`--diag` opens the console; `--diag-request "22 F1 90"` sends a request at
+startup. A small test responder is provided in `tests/data/uds_responder.py`:
+
+```bash
+# terminal 1
+../.venv/bin/python tests/data/uds_responder.py
+
+# terminal 2
+./build/linux-debug/imgui-app/novo_bus_analyzer_imgui \
+  --interface vcan0 \
+  --database ../Examples/TestAutomation/CAN_Database.dbf \
+  --diag --diag-request "22 F1 90"
+```
+
+The responder answers session control, tester present, read/write DID,
+routine control and security access on `0x7E0` / `0x7E8`. The VIN read returns
+a 17-byte ASCII value over ISO-TP multi-frame.
 
 ## Test traces
 

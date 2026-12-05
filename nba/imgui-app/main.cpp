@@ -33,6 +33,8 @@ struct Options {
   bool expand = false;
   bool ig = false;
   bool igRun = false;
+  bool diag = false;
+  std::string diagRequest;
   int igMessage = -1;
 };
 
@@ -68,6 +70,10 @@ Options parseOptions(int argc, char* argv[]) {
       options.ig = true;
     } else if (argument == "--ig-run") {
       options.igRun = true;
+    } else if (argument == "--diag") {
+      options.diag = true;
+    } else if (argument == "--diag-request" && i + 1 < argc) {
+      options.diagRequest = argv[++i];
     } else if (argument == "--ig-message" && i + 1 < argc) {
       options.igMessage = std::atoi(argv[++i]);
     }
@@ -195,6 +201,12 @@ int main(int argc, char* argv[]) {
     }
     if (options.ig) {
       app.setIgVisible(true);
+    }
+    if (options.diag) {
+      app.setDiagnosticsVisible(true);
+    }
+    if (!options.diagRequest.empty()) {
+      app.sendRawDiagnostic(options.diagRequest);
     }
 
     while (running) {

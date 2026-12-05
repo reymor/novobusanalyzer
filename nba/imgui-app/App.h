@@ -18,6 +18,7 @@
 #include "nba/io/trace_writer.h"
 #include "nba/project/project.h"
 #include "nba/trace/frame_store.h"
+#include "nba/uds/uds.h"
 
 union SDL_Event;
 
@@ -69,6 +70,8 @@ class App {
   void stopLogging();
   void setGraphVisible(bool visible) { show_graph_ = visible; }
   void setIgVisible(bool visible) { show_ig_ = visible; }
+  void setDiagnosticsVisible(bool visible) { show_diagnostics_ = visible; }
+  void sendRawDiagnostic(const std::string& hex);
   void addDatabaseMessageToIg(int index);
   void enableLastIgMessage();
   void saveProject(const std::string& path);
@@ -92,6 +95,7 @@ class App {
   void drawNotifications();
   void drawSignalGraph();
   void drawIgWindow();
+  void drawDiagnostics();
   void drawFilterDialog();
   void drawAboutDialog();
   void drawDemoTraffic();
@@ -112,6 +116,30 @@ class App {
   void rebuildDisplayRows(bool filters_active);
   void rebuildGraph();
   void sendIgMessage(nba::ig::Message& message);
+
+  struct DiagItem {
+    std::string group;
+    std::string name;
+    std::vector<std::uint8_t> request;
+    std::string value;
+    std::string unit;
+    int cycle_ms = 0;
+    bool cycle = false;
+    std::uint64_t last_send_ms = 0;
+  };
+  struct DiagTrace {
+    std::string time;
+    std::string feature;
+    std::string message;
+    std::string content;
+  };
+
+  void initDiagnostics();
+  void sendDiagItem(int index);
+  void handleUdsResponse(const nba::uds::Response& response);
+  void addDiagTrace(const std::string& feature, const std::string& message,
+                    const std::string& content);
+  void selectDiagItem(int index);
   nba::project::Project currentProject() const;
   void applyProject(const nba::project::Project& project);
 
@@ -159,6 +187,20 @@ class App {
   std::vector<nba::ig::Message> ig_messages_;
   int ig_selected_ = -1;
   int ig_add_index_ = 0;
+  bool show_diagnostics_ = false;
+  nba::uds::Client uds_;
+  std::vector<DiagItem> diag_items_;
+  std::deque<DiagTrace> diag_trace_;
+  int diag_selected_ = -1;
+  int diag_pending_item_ = -1;
+  char diag_request_edit_[512] = {};
+  int diag_req_id_ = 0x7E0;
+  int diag_resp_id_ = 0x7E8;
+  bool diag_extended_id_ = false;
+  int diag_p2_ms_ = 1000;
+  int diag_stmin_ms_ = 0;
+  int diag_block_size_ = 0;
+  bool diag_tester_present_ = false;
   bool quit_ = false;
   bool show_about_ = false;
   bool show_filter_ = false;
