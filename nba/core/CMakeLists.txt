@@ -22,6 +22,7 @@ add_library(nba_core STATIC
   src/trace_writer.cpp
   src/can_filter.cpp
   src/frame_store.cpp
+  src/ig.cpp
   src/project.cpp
   src/replay.cpp
 )
