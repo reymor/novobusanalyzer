@@ -35,6 +35,10 @@ target_compile_definitions(frame_store_test PRIVATE
 )
 add_test(NAME frame_store COMMAND frame_store_test)
 
+add_executable(project_test project_test.cpp)
+target_link_libraries(project_test PRIVATE nba::core)
+add_test(NAME project COMMAND project_test)
+
 add_executable(blf_reader_test blf_reader_test.cpp)
 target_link_libraries(blf_reader_test PRIVATE nba::core)
 target_compile_definitions(blf_reader_test PRIVATE
