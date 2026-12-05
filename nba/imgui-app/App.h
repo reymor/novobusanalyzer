@@ -14,6 +14,7 @@
 #include "nba/db/database.h"
 #include "nba/filter/can_filter.h"
 #include "nba/io/trace_writer.h"
+#include "nba/project/project.h"
 #include "nba/trace/frame_store.h"
 
 union SDL_Event;
@@ -61,6 +62,8 @@ class App {
   bool startLogging(const std::string& path);
   void stopLogging();
   void setGraphVisible(bool visible) { show_graph_ = visible; }
+  void saveProject(const std::string& path);
+  void loadProject(const std::string& path);
 
  private:
   struct Config {
@@ -91,9 +94,13 @@ class App {
   void openDatabaseDialog();
   void openTraceDialog();
   void startLoggingDialog();
+  void openProjectDialog();
+  void saveProjectDialog();
   void applyFilter();
   void rebuildVisibleFrames();
   void rebuildGraph();
+  nba::project::Project currentProject() const;
+  void applyProject(const nba::project::Project& project);
 
   nba::trace::FrameStore frames_;
   nba::db::Database database_;
@@ -126,6 +133,10 @@ class App {
   FileDialog file_dialog_;
 
   std::string source_name_ = "none";
+  std::string database_path_;
+  std::string trace_path_;
+  std::string interface_name_;
+  std::string project_path_;
   bool quit_ = false;
   bool show_about_ = false;
   bool show_filter_ = false;

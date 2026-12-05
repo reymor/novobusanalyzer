@@ -47,13 +47,15 @@ It provides:
 - signal graph for any message/signal in the loaded database (`View > Signal graph`);
 - notification table with severity filter;
 - database, ASC/BLF trace and recent-trace menus;
+- project save/load (`File > Save/Load project`, `.nba`) covering database, trace/source, filter, speed and graph selection;
 - replay play/pause, step, skip, stop and speed;
 - SocketCAN connect/disconnect (`Bus` menu);
 - ASC/BLF logging (`File` menu);
 - layout/recent/speed persistence via its own config file and `imgui.ini`.
 
 Command line options: `--trace`, `--database`, `--interface`, `--log`,
-`--speed`, `--graph`, `--screenshot`, `--frames`, `--duration`, `--no-vsync`.
+`--project`, `--speed`, `--graph`, `--screenshot`, `--frames`, `--duration`,
+`--no-vsync`.
 
 The Qt application remains available for reference:
 

@@ -282,6 +282,8 @@ void App::startSimulation() {
 
   active_source_ = simulation_.get();
   source_name_ = "simulation";
+  interface_name_.clear();
+  trace_path_.clear();
   last_demo_ticks_ = SDL_GetTicks64();
   notify(NotificationLevel::Info, "Simulation bus started.");
 }
@@ -297,6 +299,7 @@ void App::loadDatabase(const std::string& path) {
   has_database_ = true;
   frames_.setDatabase(&database_);
   database_name_ = filenameOf(path);
+  database_path_ = path;
   graph_message_index_ = -1;
   graph_signal_index_ = -1;
   graph_points_.clear();
@@ -356,6 +359,8 @@ void App::loadTrace(const std::string& path, double speed) {
 
   active_source_ = replay_.get();
   source_name_ = "replay";
+  trace_path_ = path;
+  interface_name_.clear();
   config_.replay_speed = use_speed;
   addRecentTrace(path);
   notify(NotificationLevel::Info, "Replaying " + filenameOf(path));
@@ -387,6 +392,8 @@ void App::connectSocketCan(const std::string& interface) {
   socketcan_ = std::move(driver);
   active_source_ = socketcan_.get();
   source_name_ = "socketcan:" + interface;
+  interface_name_ = interface;
+  trace_path_.clear();
   notify(NotificationLevel::Info, "Connected to " + interface + ".");
 #else
   (void)interface;
@@ -439,6 +446,101 @@ void App::startLoggingDialog() {
   file_dialog_.open(
       "Start logging", true, {".asc", ".blf"}, config_.last_directory,
       [this](const std::string& path) { startLogging(path); });
+}
+
+nba::project::Project App::currentProject() const {
+  nba::project::Project project;
+  project.database_path = database_path_;
+  project.trace_path = trace_path_;
+  project.interface_name = interface_name_;
+  project.filter_mode = filter_mode_;
+  project.filter_text = filter_text_;
+  project.filter_logging = filter_logging_;
+  project.auto_scroll = auto_scroll_;
+  project.replay_speed = config_.replay_speed;
+  project.show_graph = show_graph_;
+  project.graph_message = graph_message_index_;
+  project.graph_signal = graph_signal_index_;
+  return project;
+}
+
+void App::applyProject(const nba::project::Project& project) {
+  auto_scroll_ = project.auto_scroll;
+  filter_mode_ = project.filter_mode;
+  std::snprintf(filter_text_, sizeof(filter_text_), "%s",
+                project.filter_text.c_str());
+  filter_logging_ = project.filter_logging;
+  config_.replay_speed =
+      project.replay_speed > 0.0 ? project.replay_speed : 1.0;
+  show_graph_ = project.show_graph;
+
+  if (!project.database_path.empty()) {
+    loadDatabase(project.database_path);
+  } else {
+    has_database_ = false;
+    database_.messages.clear();
+    frames_.setDatabase(nullptr);
+    database_name_.clear();
+    database_path_.clear();
+  }
+
+  if (!project.interface_name.empty()) {
+    connectSocketCan(project.interface_name);
+  } else if (!project.trace_path.empty()) {
+    loadTrace(project.trace_path, config_.replay_speed);
+  } else {
+    startSimulation();
+  }
+
+  graph_message_index_ = project.graph_message;
+  graph_signal_index_ = project.graph_signal;
+  graph_cache_.clear();
+  graph_total_ = 0;
+  applyFilter();
+}
+
+void App::saveProject(const std::string& path) {
+  const nba::project::Project project = currentProject();
+  std::string error;
+  if (!nba::project::save(path, project, &error)) {
+    notify(NotificationLevel::Error, "Project error: " + error);
+    return;
+  }
+  project_path_ = path;
+  config_.last_directory = parentOf(path);
+  saveConfig();
+  notify(NotificationLevel::Info, "Saved project " + filenameOf(path) + ".");
+}
+
+void App::loadProject(const std::string& path) {
+  nba::project::Project project;
+  std::string error;
+  if (!nba::project::load(path, project, &error)) {
+    notify(NotificationLevel::Error, "Project error: " + error);
+    return;
+  }
+  applyProject(project);
+  project_path_ = path;
+  config_.last_directory = parentOf(path);
+  saveConfig();
+  notify(NotificationLevel::Info, "Loaded project " + filenameOf(path) + ".");
+}
+
+void App::openProjectDialog() {
+  file_dialog_.open(
+      "Load project", false, {".nba"}, config_.last_directory,
+      [this](const std::string& path) { loadProject(path); });
+}
+
+void App::saveProjectDialog() {
+  file_dialog_.open(
+      "Save project", true, {".nba"}, config_.last_directory,
+      [this](std::string path) {
+        if (path.size() < 4 || path.substr(path.size() - 4) != ".nba") {
+          path += ".nba";
+        }
+        saveProject(path);
+      });
 }
 
 void App::applyFilter() {
@@ -526,6 +628,14 @@ void App::drawMenuBar() {
         }
       }
       ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    ImGui::Separator();
+    if (ImGui::MenuItem("Load project...")) {
+      openProjectDialog();
+    }
+    if (ImGui::MenuItem("Save project...")) {
+      saveProjectDialog();
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Start logging...")) {

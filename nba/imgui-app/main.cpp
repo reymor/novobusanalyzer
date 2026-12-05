@@ -23,6 +23,7 @@ struct Options {
   std::string database;
   std::string interfaceName;
   std::string log;
+  std::string project;
   std::string screenshot;
   double speed = 1.0;
   int screenshotFrames = 0;
@@ -43,6 +44,8 @@ Options parseOptions(int argc, char* argv[]) {
       options.interfaceName = argv[++i];
     } else if (argument == "--log" && i + 1 < argc) {
       options.log = argv[++i];
+    } else if (argument == "--project" && i + 1 < argc) {
+      options.project = argv[++i];
     } else if (argument == "--screenshot" && i + 1 < argc) {
       options.screenshot = argv[++i];
     } else if (argument == "--speed" && i + 1 < argc) {
@@ -150,17 +153,21 @@ int main(int argc, char* argv[]) {
 
   {
     App app;
-    if (!options.database.empty()) {
-      app.loadDatabase(options.database);
-    }
     if (!options.log.empty()) {
       app.startLogging(options.log);
     }
-    if (!options.trace.empty()) {
-      app.loadTrace(options.trace, options.speed);
-    }
-    if (!options.interfaceName.empty()) {
-      app.connectSocketCan(options.interfaceName);
+    if (!options.project.empty()) {
+      app.loadProject(options.project);
+    } else {
+      if (!options.database.empty()) {
+        app.loadDatabase(options.database);
+      }
+      if (!options.trace.empty()) {
+        app.loadTrace(options.trace, options.speed);
+      }
+      if (!options.interfaceName.empty()) {
+        app.connectSocketCan(options.interfaceName);
+      }
     }
     if (options.graph) {
       app.setGraphVisible(true);
