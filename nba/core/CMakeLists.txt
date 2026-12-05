@@ -24,6 +24,7 @@ add_library(nba_core STATIC
   src/frame_store.cpp
   src/ig.cpp
   src/project.cpp
+  src/uds.cpp
   src/replay.cpp
 )
 target_include_directories(nba_core PUBLIC
