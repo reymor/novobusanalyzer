@@ -16,3 +16,7 @@ if(TARGET nba::socketcan)
   target_link_libraries(novo_bus_analyzer_imgui PRIVATE nba::socketcan)
   target_compile_definitions(novo_bus_analyzer_imgui PRIVATE NBA_HAS_SOCKETCAN=1)
 endif()
+
+target_compile_definitions(novo_bus_analyzer_imgui PRIVATE
+  NBA_SPLASH_PATH="${CMAKE_SOURCE_DIR}/resources/splash.bmp"
+)

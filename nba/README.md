@@ -41,6 +41,16 @@ Presets:
 
 ## Features
 
+- **docked workspace** (`Simulation Setup`, `Measurement Setup`, `Statistics`,
+  `Trace`, `Notifications`, plus diagnostic/generator/graph tabs) with a
+  resettable default layout;
+- **startup splash** using the original `Splsh16.bmp` artwork;
+- **visual Simulation Setup**: draggable ECU/network nodes connected to the
+  bus, matching the CANoe-style layout;
+- **visual Measurement Setup**: draggable source/output nodes; double-click an
+  output to open Statistics, Trace, Data, Notifications, Signal graph or
+  logging;
+- **CAN statistics**: total frames, unique IDs, FD/error counts, per-ID share;
 - frame table with DBF interpretation, hex-ID filter, auto-scroll and
   **expandable message rows** showing decoded signals (raw, physical, unit,
   bit position);
@@ -76,6 +86,7 @@ Command line options:
 --ig-run              enable periodic sending for the last CAN IG message
 --diag                open the diagnostic console
 --diag-request <hex>  send a UDS request at startup
+--no-splash           skip the startup splash
 --screenshot <file>   save a BMP frame and exit
 --frames <n>          render n frames before exiting
 --duration <s>        run for s seconds and print average FPS
@@ -215,6 +226,18 @@ sudo ip link set can0 up type can bitrate 500000
 
 It reports frame-store append and lazy formatting throughput; signal decoding
 is included when a DBF is supplied.
+
+## Layout
+
+The default docking layout is built on first run and then persisted in
+`imgui.ini`:
+
+- left: Simulation Setup (top), Statistics (bottom);
+- right: Measurement Setup (top), Trace/Notifications/Diagnostics/CAN IG/Signal
+  graph as tabs (bottom).
+
+Use `Layout > Reset layout` to rebuild it. Windows can be closed from their
+title bar and reopened from the `Layout` menu.
 
 ## Dear ImGui prototype
 

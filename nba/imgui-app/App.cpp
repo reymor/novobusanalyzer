@@ -1,7 +1,9 @@
 #include "App.h"
 
 #include <SDL.h>
+#include <SDL_opengl.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cctype>
@@ -158,6 +160,7 @@ ImVec4 levelColor(NotificationLevel level) {
 App::App() {
   loadConfig();
   frames_.setMaximumRows(200000);
+  default_layout_needed_ = !config_.docking_layout_initialized;
   uds_.setSender([this](const nba::bus::CanFrame& frame) {
     return tx_driver_ != nullptr && tx_driver_->send(frame);
   });
@@ -166,15 +169,18 @@ App::App() {
         handleUdsResponse(response);
       });
   initDiagnostics();
+  loadSplash();
   startSimulation();
   notify(NotificationLevel::Info, "Novo Bus Analyzer started.");
-}
-
-App::~App() {
+}App::~App() {
   stopLogging();
   stopActiveSource();
   stopReplay();
   saveConfig();
+  if (splash_texture_ != 0) {
+    glDeleteTextures(1, &splash_texture_);
+    splash_texture_ = 0;
+  }
 }
 
 void App::handleEvent(const SDL_Event& event) {
@@ -213,6 +219,8 @@ void App::loadConfig() {
     } else if (key == "replay_speed") {
       const double speed = std::atof(value.c_str());
       config_.replay_speed = speed > 0.0 ? speed : 1.0;
+    } else if (key == "docking_layout") {
+      config_.docking_layout_initialized = value == "1";
     } else if (key == "recent" && !value.empty() &&
                config_.recent_traces.size() < 5) {
       config_.recent_traces.push_back(value);
@@ -227,6 +235,8 @@ void App::saveConfig() {
   }
   file << "last_directory=" << config_.last_directory << '\n';
   file << "replay_speed=" << config_.replay_speed << '\n';
+  file << "docking_layout=" << (config_.docking_layout_initialized ? 1 : 0)
+       << '\n';
   for (const auto& path : config_.recent_traces) {
     file << "recent=" << path << '\n';
   }
@@ -360,6 +370,7 @@ void App::loadTrace(const std::string& path, double speed) {
   frames_.clear();
   visible_.clear();
   filter_cache_.clear();
+  resetStats();
 
   replay_ = std::make_unique<nba::replay::Replay>(std::move(loaded));
   const double use_speed = speed > 0.0 ? speed : config_.replay_speed;
@@ -780,6 +791,19 @@ void App::drawMenuBar() {
     ImGui::EndMenu();
   }
 
+  if (ImGui::BeginMenu("Layout")) {
+    ImGui::MenuItem("Simulation Setup", nullptr, &show_simulation_);
+    ImGui::MenuItem("Measurement Setup", nullptr, &show_measurement_);
+    ImGui::MenuItem("Statistics", nullptr, &show_statistics_);
+    ImGui::MenuItem("Trace", nullptr, &show_trace_);
+    ImGui::MenuItem("Notifications", nullptr, &show_notifications_);
+    ImGui::Separator();
+    if (ImGui::MenuItem("Reset layout")) {
+      default_layout_needed_ = true;
+    }
+    ImGui::EndMenu();
+  }
+
   if (ImGui::BeginMenu("View")) {
     if (ImGui::MenuItem("Message filter...")) {
       show_filter_ = true;
@@ -834,6 +858,7 @@ void App::drawFrameTable() {
     frames_.clear();
     visible_.clear();
     filter_cache_.clear();
+    resetStats();
   }
   if (has_database_) {
     ImGui::SameLine();
@@ -1918,6 +1943,367 @@ void App::drawDiagnostics() {
   ImGui::End();
 }
 
+void App::buildDefaultLayout(unsigned int dockspace_id) {
+  const ImGuiID id = static_cast<ImGuiID>(dockspace_id);
+  ImGui::DockBuilderRemoveNode(id);
+  ImGui::DockBuilderAddNode(id, ImGuiDockNodeFlags_DockSpace);
+  ImGui::DockBuilderSetNodeSize(id, ImGui::GetMainViewport()->WorkSize);
+
+  ImGuiID left = 0;
+  ImGuiID right = 0;
+  ImGuiID left_bottom = 0;
+  ImGuiID right_bottom = 0;
+  ImGui::DockBuilderSplitNode(id, ImGuiDir_Left, 0.42F, &left, &right);
+  ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.38F, &left_bottom,
+                              &left);
+  ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.42F, &right_bottom,
+                              &right);
+
+  ImGui::DockBuilderDockWindow("Simulation Setup", left);
+  ImGui::DockBuilderDockWindow("Statistics", left_bottom);
+  ImGui::DockBuilderDockWindow("Measurement Setup", right);
+  ImGui::DockBuilderDockWindow("Notifications", right_bottom);
+  ImGui::DockBuilderDockWindow("Diagnostic Console", right_bottom);
+  ImGui::DockBuilderDockWindow("CAN IG / Transmit", right_bottom);
+  ImGui::DockBuilderDockWindow("Signal graph", right_bottom);
+  ImGui::DockBuilderDockWindow("Trace", right_bottom);
+  ImGui::DockBuilderFinish(id);
+}
+
+void App::updateStats(const nba::bus::CanFrame& frame) {
+  const std::uint32_t key =
+      frame.id | (frame.isExtended() ? 0x80000000U : 0U);
+  ++id_counts_[key];
+  if (frame.fd) {
+    ++stats_fd_;
+  }
+  if (frame.error) {
+    ++stats_errors_;
+  }
+}
+
+void App::resetStats() {
+  id_counts_.clear();
+  stats_fd_ = 0;
+  stats_errors_ = 0;
+}
+
+void App::drawStatistics() {
+  const std::uint64_t total = frames_.totalFrames();
+  ImGui::Text("Frames: %llu   IDs: %zu   FD: %llu   Errors: %llu   %.1f FPS",
+              static_cast<unsigned long long>(total), id_counts_.size(),
+              static_cast<unsigned long long>(stats_fd_),
+              static_cast<unsigned long long>(stats_errors_),
+              ImGui::GetIO().Framerate);
+  if (ImGui::Button("Reset statistics")) {
+    resetStats();
+  }
+  ImGui::Separator();
+
+  const ImGuiTableFlags flags =
+      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+      ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+  if (ImGui::BeginTable("##statistics", 3, flags)) {
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthStretch, 1.0F);
+    ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthStretch,
+                            1.0F);
+    ImGui::TableSetupColumn("Share", ImGuiTableColumnFlags_WidthStretch,
+                            1.0F);
+    ImGui::TableHeadersRow();
+
+    for (const auto& [key, count] : id_counts_) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      const bool extended = (key & 0x80000000U) != 0;
+      ImGui::Text("0x%0*X", extended ? 8 : 3, key & 0x7FFFFFFFU);
+      ImGui::TableNextColumn();
+      ImGui::Text("%llu", static_cast<unsigned long long>(count));
+      ImGui::TableNextColumn();
+      ImGui::Text("%.2f%%", total > 0 ? 100.0 * count / total : 0.0);
+    }
+    ImGui::EndTable();
+  }
+}
+
+void App::drawGraph(const char* id, std::vector<GraphNode>& nodes,
+                    std::vector<GraphLink>& links, int& selected,
+                    int& dragging, float& drag_dx, float& drag_dy,
+                    const char* add_label, bool& initialized,
+                    const std::function<void(int)>& on_activate) {
+  (void)initialized;
+  if (add_label != nullptr && ImGui::Button(add_label)) {
+    GraphNode node;
+    node.name = "ECU";
+    node.subtitle = "CANoeILNLV";
+    node.x = 30.0F + static_cast<float>((nodes.size() * 30) % 200);
+    node.y = 30.0F + static_cast<float>((nodes.size() * 20) % 160);
+    nodes.push_back(node);
+  }
+  if (add_label != nullptr) {
+    ImGui::SameLine();
+  }
+  ImGui::TextDisabled("Drag nodes. Double-click outputs to open them.");
+
+  ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_Borders,
+                    ImGuiWindowFlags_HorizontalScrollbar);
+  ImVec2 origin = ImGui::GetCursorScreenPos();
+  ImVec2 size = ImGui::GetContentRegionAvail();
+  if (size.x < 700.0F) {
+    size.x = 700.0F;
+  }
+  if (size.y < 420.0F) {
+    size.y = 420.0F;
+  }
+  ImGui::InvisibleButton("##graph_canvas", size);
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const ImVec2 node_size(130.0F, 62.0F);
+
+  draw->AddRectFilled(origin,
+                      ImVec2(origin.x + size.x, origin.y + size.y),
+                      IM_COL32(18, 18, 22, 255));
+  for (float x = 0; x < size.x; x += 32.0F) {
+    draw->AddLine(ImVec2(origin.x + x, origin.y),
+                  ImVec2(origin.x + x, origin.y + size.y),
+                  IM_COL32(32, 32, 38, 255));
+  }
+  for (float y = 0; y < size.y; y += 32.0F) {
+    draw->AddLine(ImVec2(origin.x, origin.y + y),
+                  ImVec2(origin.x + size.x, origin.y + y),
+                  IM_COL32(32, 32, 38, 255));
+  }
+
+  const auto node_rect = [&](int index) {
+    const ImVec2 position(origin.x + nodes[index].x,
+                          origin.y + nodes[index].y);
+    return std::make_pair(position,
+                          ImVec2(position.x + node_size.x,
+                                 position.y + node_size.y));
+  };
+
+  for (const auto& link : links) {
+    if (link.from < 0 || link.to < 0 ||
+        link.from >= static_cast<int>(nodes.size()) ||
+        link.to >= static_cast<int>(nodes.size())) {
+      continue;
+    }
+    const auto from_rect = node_rect(link.from);
+    const auto to_rect = node_rect(link.to);
+    const ImVec2 from(from_rect.second.x,
+                      (from_rect.first.y + from_rect.second.y) * 0.5F);
+    const ImVec2 to(to_rect.first.x,
+                    (to_rect.first.y + to_rect.second.y) * 0.5F);
+    draw->AddLine(from, to, IM_COL32(100, 150, 220, 180), 2.0F);
+    draw->AddTriangleFilled(to, ImVec2(to.x - 7, to.y - 4),
+                            ImVec2(to.x - 7, to.y + 4),
+                            IM_COL32(100, 150, 220, 220));
+  }
+
+  const ImVec2 mouse = ImGui::GetIO().MousePos;
+  if (ImGui::IsItemClicked(0)) {
+    int hit = -1;
+    for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
+      const auto rect = node_rect(i);
+      if (mouse.x >= rect.first.x && mouse.x <= rect.second.x &&
+          mouse.y >= rect.first.y && mouse.y <= rect.second.y) {
+        hit = i;
+        break;
+      }
+    }
+    if (hit >= 0) {
+      selected = hit;
+      dragging = hit;
+      drag_dx = mouse.x - node_rect(hit).first.x;
+      drag_dy = mouse.y - node_rect(hit).first.y;
+      if (ImGui::IsMouseDoubleClicked(0) && on_activate) {
+        on_activate(hit);
+      }
+    }
+  }
+  if (dragging >= 0 && dragging < static_cast<int>(nodes.size()) &&
+      ImGui::IsMouseDragging(0)) {
+    nodes[dragging].x = mouse.x - origin.x - drag_dx;
+    nodes[dragging].y = mouse.y - origin.y - drag_dy;
+    nodes[dragging].x = std::max(0.0F, nodes[dragging].x);
+    nodes[dragging].y = std::max(0.0F, nodes[dragging].y);
+  }
+  if (!ImGui::IsMouseDown(0)) {
+    dragging = -1;
+  }
+  if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selected >= 0 &&
+      selected < static_cast<int>(nodes.size())) {
+    nodes.erase(nodes.begin() + selected);
+    std::vector<GraphLink> kept;
+    for (auto link : links) {
+      if (link.from == selected || link.to == selected) {
+        continue;
+      }
+      if (link.from > selected) {
+        --link.from;
+      }
+      if (link.to > selected) {
+        --link.to;
+      }
+      kept.push_back(link);
+    }
+    links = std::move(kept);
+    selected = -1;
+    dragging = -1;
+  }
+
+  for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
+    const auto rect = node_rect(i);
+    const bool is_selected = selected == i;
+    const bool is_network = nodes[i].network;
+    const bool is_output = nodes[i].action != 0;
+    ImU32 fill = is_network
+                     ? IM_COL32(70, 90, 120, 255)
+                     : (is_output ? IM_COL32(45, 80, 110, 255)
+                                  : IM_COL32(55, 65, 80, 255));
+    if (is_selected) {
+      fill = IM_COL32(60, 110, 160, 255);
+    }
+    draw->AddRectFilled(rect.first, rect.second, fill, 5.0F);
+    draw->AddRect(rect.first, rect.second,
+                  is_selected ? IM_COL32(150, 210, 255, 255)
+                              : IM_COL32(110, 120, 140, 255),
+                  5.0F, 0, 1.5F);
+    const ImVec2 title_size = ImGui::CalcTextSize(nodes[i].name.c_str());
+    draw->AddText(ImVec2(rect.first.x + (node_size.x - title_size.x) * 0.5F,
+                         rect.first.y + 10.0F),
+                  IM_COL32(235, 240, 245, 255), nodes[i].name.c_str());
+    if (!nodes[i].subtitle.empty()) {
+      const ImVec2 subtitle_size =
+          ImGui::CalcTextSize(nodes[i].subtitle.c_str());
+      draw->AddText(
+          ImVec2(rect.first.x + (node_size.x - subtitle_size.x) * 0.5F,
+                 rect.first.y + 34.0F),
+          IM_COL32(160, 180, 200, 255), nodes[i].subtitle.c_str());
+    }
+  }
+
+  ImGui::EndChild();
+}
+
+void App::drawSimulationSetup() {
+  if (!sim_initialized_) {
+    sim_nodes_ = {
+        {"ECU Engine", "CANoeILNLV", 20.0F, 40.0F, 0, false},
+        {"ECU Light", "CANoeILNLV", 160.0F, 40.0F, 0, false},
+        {"ECU Radiation", "Prog", 300.0F, 40.0F, 0, false},
+        {"ECU Display", "CANoeILNLV", 90.0F, 190.0F, 0, false},
+        {"Network CAN 1", "bus", 420.0F, 135.0F, 0, true},
+    };
+    sim_links_ = {{0, 4}, {1, 4}, {2, 4}, {3, 4}};
+    sim_initialized_ = true;
+  }
+  drawGraph("##simulation_graph", sim_nodes_, sim_links_, sim_selected_,
+            sim_dragging_, sim_drag_dx_, sim_drag_dy_, "Add ECU",
+            sim_initialized_, {});
+}
+
+void App::drawMeasurementSetup() {
+  if (!measure_initialized_) {
+    measure_nodes_ = {
+        {"Logging", "", 40.0F, 40.0F, 0, false},
+        {"Online", "", 150.0F, 110.0F, 0, false},
+        {"Offline", "", 40.0F, 120.0F, 0, false},
+        {"CFB", "", 260.0F, 110.0F, 0, false},
+        {"CAN Statistics", "output", 420.0F, 20.0F, 1, false},
+        {"Trace", "output", 420.0F, 90.0F, 2, false},
+        {"Data", "output", 420.0F, 160.0F, 3, false},
+        {"State Tracker", "output", 420.0F, 230.0F, 4, false},
+        {"Graphic", "output", 420.0F, 300.0F, 5, false},
+        {"Logging", "output", 420.0F, 370.0F, 6, false},
+    };
+    measure_links_ = {{0, 3}, {1, 3}, {2, 3}, {3, 4}, {3, 5},
+                      {3, 6}, {3, 7}, {3, 8}, {3, 9}};
+    measure_initialized_ = true;
+  }
+  drawGraph(
+      "##measurement_graph", measure_nodes_, measure_links_,
+      measure_selected_, measure_dragging_, measure_drag_dx_,
+      measure_drag_dy_, nullptr, measure_initialized_, [this](int index) {
+        if (index < 0 || index >= static_cast<int>(measure_nodes_.size())) {
+          return;
+        }
+        switch (measure_nodes_[static_cast<std::size_t>(index)].action) {
+          case 1:
+            show_statistics_ = true;
+            break;
+          case 2:
+          case 3:
+            show_trace_ = true;
+            break;
+          case 4:
+            show_notifications_ = true;
+            break;
+          case 5:
+            show_graph_ = true;
+            break;
+          case 6:
+            startLoggingDialog();
+            break;
+          default:
+            break;
+        }
+      });
+}
+
+void App::loadSplash() {
+#if defined(NBA_SPLASH_PATH)
+  SDL_Surface* surface = SDL_LoadBMP(NBA_SPLASH_PATH);
+  if (surface == nullptr) {
+    return;
+  }
+  SDL_Surface* rgba =
+      SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGBA32, 0);
+  if (rgba != nullptr) {
+    glGenTextures(1, &splash_texture_);
+    glBindTexture(GL_TEXTURE_2D, splash_texture_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rgba->w, rgba->h, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, rgba->pixels);
+    splash_width_ = rgba->w;
+    splash_height_ = rgba->h;
+    SDL_FreeSurface(rgba);
+  }
+  SDL_FreeSurface(surface);
+  splash_start_ms_ = SDL_GetTicks64();
+  splash_visible_ = splash_texture_ != 0;
+#endif
+}
+
+void App::drawSplash() {
+  if (!splash_visible_ || splash_texture_ == 0) {
+    return;
+  }
+  const Uint64 now = SDL_GetTicks64();
+  const bool can_dismiss = now - splash_start_ms_ > 300;
+  if (now - splash_start_ms_ > 2200 ||
+      (can_dismiss && (ImGui::IsMouseClicked(0) ||
+                       ImGui::IsKeyPressed(ImGuiKey_Escape)))) {
+    splash_visible_ = false;
+    return;
+  }
+
+  ImGuiViewport* viewport = ImGui::GetMainViewport();
+  ImDrawList* draw = ImGui::GetForegroundDrawList(viewport);
+  draw->AddRectFilled(viewport->Pos,
+                      ImVec2(viewport->Pos.x + viewport->Size.x,
+                             viewport->Pos.y + viewport->Size.y),
+                      IM_COL32(5, 5, 8, 255));
+  const float scale = std::min(
+      1.2F, std::min(viewport->Size.x * 0.8F / splash_width_,
+                     viewport->Size.y * 0.8F / splash_height_));
+  const ImVec2 image_size(splash_width_ * scale, splash_height_ * scale);
+  const ImVec2 p0(viewport->Pos.x + (viewport->Size.x - image_size.x) * 0.5F,
+                  viewport->Pos.y + (viewport->Size.y - image_size.y) * 0.5F);
+  draw->AddImage(static_cast<ImTextureID>(splash_texture_), p0,
+                 ImVec2(p0.x + image_size.x, p0.y + image_size.y));
+}
+
 void App::drawFilterDialog() {
   if (show_filter_) {
     ImGui::OpenPopup("Message filter");
@@ -1972,6 +2358,7 @@ void App::drawAboutDialog() {
 
 void App::draw() {
   frames_.drain([this](const nba::bus::CanFrame& frame) {
+    updateStats(frame);
     if (!logger_) {
       return;
     }
@@ -2024,19 +2411,45 @@ void App::draw() {
 
   drawMenuBar();
 
-  const ImGuiViewport* viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(
-      ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + ImGui::GetFrameHeight()));
-  ImGui::SetNextWindowSize(
-      ImVec2(viewport->WorkSize.x,
-             viewport->WorkSize.y - ImGui::GetFrameHeight()));
-  ImGui::Begin("##main", nullptr,
-               ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                   ImGuiWindowFlags_NoMove |
-                   ImGuiWindowFlags_NoBringToFrontOnFocus |
-                   ImGuiWindowFlags_NoSavedSettings);
-  drawMainArea();
-  ImGui::End();
+  const ImGuiID dockspace =
+      ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+  if (default_layout_needed_) {
+    buildDefaultLayout(dockspace);
+    default_layout_needed_ = false;
+    config_.docking_layout_initialized = true;
+    saveConfig();
+  }
+
+  if (show_simulation_) {
+    if (ImGui::Begin("Simulation Setup", &show_simulation_)) {
+      drawSimulationSetup();
+    }
+    ImGui::End();
+  }
+  if (show_measurement_) {
+    if (ImGui::Begin("Measurement Setup", &show_measurement_)) {
+      drawMeasurementSetup();
+    }
+    ImGui::End();
+  }
+  if (show_statistics_) {
+    if (ImGui::Begin("Statistics", &show_statistics_)) {
+      drawStatistics();
+    }
+    ImGui::End();
+  }
+  if (show_notifications_) {
+    if (ImGui::Begin("Notifications", &show_notifications_)) {
+      drawNotifications();
+    }
+    ImGui::End();
+  }
+  if (show_trace_) {
+    if (ImGui::Begin("Trace", &show_trace_)) {
+      drawFrameTable();
+    }
+    ImGui::End();
+  }
 
   drawSignalGraph();
   drawIgWindow();
@@ -2044,4 +2457,5 @@ void App::draw() {
   drawFilterDialog();
   drawAboutDialog();
   file_dialog_.draw();
+  drawSplash();
 }

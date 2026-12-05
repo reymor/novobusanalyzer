@@ -34,6 +34,7 @@ struct Options {
   bool ig = false;
   bool igRun = false;
   bool diag = false;
+  bool noSplash = false;
   std::string diagRequest;
   int igMessage = -1;
 };
@@ -72,6 +73,8 @@ Options parseOptions(int argc, char* argv[]) {
       options.igRun = true;
     } else if (argument == "--diag") {
       options.diag = true;
+    } else if (argument == "--no-splash") {
+      options.noSplash = true;
     } else if (argument == "--diag-request" && i + 1 < argc) {
       options.diagRequest = argv[++i];
     } else if (argument == "--ig-message" && i + 1 < argc) {
@@ -154,6 +157,7 @@ int main(int argc, char* argv[]) {
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
   io.FontGlobalScale = 1.15F;
   ImGui::StyleColorsDark();
   ImGui::GetStyle().FrameRounding = 4.0F;
@@ -204,6 +208,9 @@ int main(int argc, char* argv[]) {
     }
     if (options.diag) {
       app.setDiagnosticsVisible(true);
+    }
+    if (options.noSplash) {
+      app.hideSplash();
     }
     if (!options.diagRequest.empty()) {
       app.sendRawDiagnostic(options.diagRequest);

@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -71,6 +73,7 @@ class App {
   void setGraphVisible(bool visible) { show_graph_ = visible; }
   void setIgVisible(bool visible) { show_ig_ = visible; }
   void setDiagnosticsVisible(bool visible) { show_diagnostics_ = visible; }
+  void hideSplash() { splash_visible_ = false; }
   void sendRawDiagnostic(const std::string& hex);
   void addDatabaseMessageToIg(int index);
   void enableLastIgMessage();
@@ -83,6 +86,7 @@ class App {
     std::string last_directory;
     std::vector<std::string> recent_traces;
     double replay_speed = 1.0;
+    bool docking_layout_initialized = false;
   };
 
   void loadConfig();
@@ -93,6 +97,9 @@ class App {
   void drawMainArea();
   void drawFrameTable();
   void drawNotifications();
+  void drawStatistics();
+  void drawSimulationSetup();
+  void drawMeasurementSetup();
   void drawSignalGraph();
   void drawIgWindow();
   void drawDiagnostics();
@@ -142,6 +149,29 @@ class App {
   void selectDiagItem(int index);
   nba::project::Project currentProject() const;
   void applyProject(const nba::project::Project& project);
+
+  struct GraphNode {
+    std::string name;
+    std::string subtitle;
+    float x = 0.0F;
+    float y = 0.0F;
+    int action = 0;
+    bool network = false;
+  };
+  struct GraphLink {
+    int from = 0;
+    int to = 0;
+  };
+
+  void buildDefaultLayout(unsigned int dockspace_id);
+  void drawGraph(const char* id, std::vector<GraphNode>& nodes,
+                 std::vector<GraphLink>& links, int& selected, int& dragging,
+                 float& drag_dx, float& drag_dy, const char* add_label,
+                 bool& initialized, const std::function<void(int)>& on_activate);
+  void updateStats(const nba::bus::CanFrame& frame);
+  void resetStats();
+  void loadSplash();
+  void drawSplash();
 
   nba::trace::FrameStore frames_;
   nba::db::Database database_;
@@ -206,7 +236,39 @@ class App {
   bool show_filter_ = false;
   bool show_graph_ = false;
   bool show_ig_ = false;
+  bool show_trace_ = true;
+  bool show_notifications_ = true;
+  bool show_statistics_ = true;
+  bool show_simulation_ = true;
+  bool show_measurement_ = true;
+  bool default_layout_needed_ = true;
   bool auto_scroll_ = true;
+
+  std::map<std::uint32_t, std::uint64_t> id_counts_;
+  std::uint64_t stats_fd_ = 0;
+  std::uint64_t stats_errors_ = 0;
+
+  std::vector<GraphNode> sim_nodes_;
+  std::vector<GraphLink> sim_links_;
+  int sim_selected_ = -1;
+  int sim_dragging_ = -1;
+  float sim_drag_dx_ = 0.0F;
+  float sim_drag_dy_ = 0.0F;
+  bool sim_initialized_ = false;
+
+  std::vector<GraphNode> measure_nodes_;
+  std::vector<GraphLink> measure_links_;
+  int measure_selected_ = -1;
+  int measure_dragging_ = -1;
+  float measure_drag_dx_ = 0.0F;
+  float measure_drag_dy_ = 0.0F;
+  bool measure_initialized_ = false;
+
+  unsigned int splash_texture_ = 0;
+  int splash_width_ = 0;
+  int splash_height_ = 0;
+  std::uint64_t splash_start_ms_ = 0;
+  bool splash_visible_ = true;
 
   std::uint64_t last_filter_rebuild_ticks_ = 0;
   std::uint64_t last_demo_ticks_ = 0;
