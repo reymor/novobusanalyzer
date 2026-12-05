@@ -171,6 +171,7 @@ class App {
   void updateStats(const nba::bus::CanFrame& frame);
   void resetStats();
   void loadSplash();
+  void loadIcon();
   void drawSplash();
 
   nba::trace::FrameStore frames_;
@@ -269,6 +270,10 @@ class App {
   int splash_height_ = 0;
   std::uint64_t splash_start_ms_ = 0;
   bool splash_visible_ = true;
+
+  unsigned int icon_texture_ = 0;
+  int icon_width_ = 0;
+  int icon_height_ = 0;
 
   std::uint64_t last_filter_rebuild_ticks_ = 0;
   std::uint64_t last_demo_ticks_ = 0;

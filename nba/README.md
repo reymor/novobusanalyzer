@@ -45,6 +45,8 @@ Presets:
   `Trace`, `Notifications`, plus diagnostic/generator/graph tabs) with a
   resettable default layout;
 - **startup splash** using the original `Splsh16.bmp` artwork;
+- **application icon** from the project logo, used for the window/taskbar and
+  the in-app menu bar and About dialog;
 - **visual Simulation Setup**: draggable ECU/network nodes connected to the
   bus, matching the CANoe-style layout;
 - **visual Measurement Setup**: draggable source/output nodes; double-click an

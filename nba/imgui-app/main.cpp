@@ -144,6 +144,13 @@ int main(int argc, char* argv[]) {
     return 2;
   }
 
+#if defined(NBA_APP_ICON_PATH)
+  if (SDL_Surface* icon = SDL_LoadBMP(NBA_APP_ICON_PATH)) {
+    SDL_SetWindowIcon(window, icon);
+    SDL_FreeSurface(icon);
+  }
+#endif
+
   SDL_GLContext gl_context = SDL_GL_CreateContext(window);
   if (gl_context == nullptr) {
     std::cerr << "SDL_GL_CreateContext: " << SDL_GetError() << '\n';

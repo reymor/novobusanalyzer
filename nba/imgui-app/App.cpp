@@ -155,6 +155,28 @@ ImVec4 levelColor(NotificationLevel level) {
   return ImVec4(1, 1, 1, 1);
 }
 
+void loadBmpTexture(const char* path, unsigned int& texture, int& width,
+                    int& height) {
+  SDL_Surface* surface = SDL_LoadBMP(path);
+  if (surface == nullptr) {
+    return;
+  }
+  SDL_Surface* rgba =
+      SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGBA32, 0);
+  if (rgba != nullptr) {
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rgba->w, rgba->h, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, rgba->pixels);
+    width = rgba->w;
+    height = rgba->h;
+    SDL_FreeSurface(rgba);
+  }
+  SDL_FreeSurface(surface);
+}
+
 }  // namespace
 
 App::App() {
@@ -170,9 +192,12 @@ App::App() {
       });
   initDiagnostics();
   loadSplash();
+  loadIcon();
   startSimulation();
   notify(NotificationLevel::Info, "Novo Bus Analyzer started.");
-}App::~App() {
+}
+
+App::~App() {
   stopLogging();
   stopActiveSource();
   stopReplay();
@@ -180,6 +205,10 @@ App::App() {
   if (splash_texture_ != 0) {
     glDeleteTextures(1, &splash_texture_);
     splash_texture_ = 0;
+  }
+  if (icon_texture_ != 0) {
+    glDeleteTextures(1, &icon_texture_);
+    icon_texture_ = 0;
   }
 }
 
@@ -678,6 +707,17 @@ void App::drawDemoTraffic() {
 void App::drawMenuBar() {
   if (!ImGui::BeginMainMenuBar()) {
     return;
+  }
+
+  if (icon_texture_ != 0) {
+    const float icon_size = ImGui::GetTextLineHeight() + 2.0F;
+    ImGui::Image(static_cast<ImTextureID>(icon_texture_),
+                 ImVec2(icon_size, icon_size));
+    ImGui::SameLine();
+    ImGui::TextUnformatted("Novo Bus Analyzer");
+    ImGui::SameLine();
+    ImGui::TextDisabled("|");
+    ImGui::SameLine();
   }
 
   if (ImGui::BeginMenu("File")) {
@@ -2252,26 +2292,16 @@ void App::drawMeasurementSetup() {
 
 void App::loadSplash() {
 #if defined(NBA_SPLASH_PATH)
-  SDL_Surface* surface = SDL_LoadBMP(NBA_SPLASH_PATH);
-  if (surface == nullptr) {
-    return;
-  }
-  SDL_Surface* rgba =
-      SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGBA32, 0);
-  if (rgba != nullptr) {
-    glGenTextures(1, &splash_texture_);
-    glBindTexture(GL_TEXTURE_2D, splash_texture_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rgba->w, rgba->h, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, rgba->pixels);
-    splash_width_ = rgba->w;
-    splash_height_ = rgba->h;
-    SDL_FreeSurface(rgba);
-  }
-  SDL_FreeSurface(surface);
+  loadBmpTexture(NBA_SPLASH_PATH, splash_texture_, splash_width_,
+                 splash_height_);
   splash_start_ms_ = SDL_GetTicks64();
   splash_visible_ = splash_texture_ != 0;
+#endif
+}
+
+void App::loadIcon() {
+#if defined(NBA_APP_ICON_PATH)
+  loadBmpTexture(NBA_APP_ICON_PATH, icon_texture_, icon_width_, icon_height_);
 #endif
 }
 
@@ -2346,9 +2376,19 @@ void App::drawAboutDialog() {
                               ImGuiWindowFlags_AlwaysAutoResize)) {
     return;
   }
+  if (icon_texture_ != 0) {
+    const float icon_size = 96.0F;
+    ImGui::Image(static_cast<ImTextureID>(icon_texture_),
+                 ImVec2(icon_size, icon_size));
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+  }
   ImGui::Text("Novo Bus Analyzer");
   ImGui::Text("Portable CAN analysis and simulation tool");
   ImGui::Text("UI: Dear ImGui / SDL2 / OpenGL");
+  if (icon_texture_ != 0) {
+    ImGui::EndGroup();
+  }
   ImGui::Separator();
   if (ImGui::Button("Close", ImVec2(120, 0))) {
     ImGui::CloseCurrentPopup();

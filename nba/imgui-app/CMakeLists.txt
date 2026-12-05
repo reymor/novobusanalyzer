@@ -19,4 +19,5 @@ endif()
 
 target_compile_definitions(novo_bus_analyzer_imgui PRIVATE
   NBA_SPLASH_PATH="${CMAKE_SOURCE_DIR}/resources/splash.bmp"
+  NBA_APP_ICON_PATH="${CMAKE_SOURCE_DIR}/resources/app_icon.bmp"
 )
