@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "FileDialog.h"
@@ -59,6 +60,7 @@ class App {
   void startSimulation();
   bool startLogging(const std::string& path);
   void stopLogging();
+  void setGraphVisible(bool visible) { show_graph_ = visible; }
 
  private:
   struct Config {
@@ -75,6 +77,7 @@ class App {
   void drawMainArea();
   void drawFrameTable();
   void drawNotifications();
+  void drawSignalGraph();
   void drawFilterDialog();
   void drawAboutDialog();
   void drawDemoTraffic();
@@ -90,6 +93,7 @@ class App {
   void startLoggingDialog();
   void applyFilter();
   void rebuildVisibleFrames();
+  void rebuildGraph();
 
   nba::trace::FrameStore frames_;
   nba::db::Database database_;
@@ -125,10 +129,19 @@ class App {
   bool quit_ = false;
   bool show_about_ = false;
   bool show_filter_ = false;
+  bool show_graph_ = false;
   bool auto_scroll_ = true;
 
+  std::uint64_t last_filter_rebuild_ticks_ = 0;
   std::uint64_t last_demo_ticks_ = 0;
   std::uint32_t demo_counter_ = 0;
+
+  int graph_message_index_ = -1;
+  int graph_signal_index_ = -1;
+  std::vector<std::pair<double, double>> graph_points_;
+  std::string graph_cache_;
+  std::uint64_t graph_rebuild_ticks_ = 0;
+  std::uint64_t graph_total_ = 0;
 };
 
 #endif  // NBA_IMGUI_APP_APP_H_

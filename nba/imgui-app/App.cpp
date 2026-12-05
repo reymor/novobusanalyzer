@@ -297,6 +297,11 @@ void App::loadDatabase(const std::string& path) {
   has_database_ = true;
   frames_.setDatabase(&database_);
   database_name_ = filenameOf(path);
+  graph_message_index_ = -1;
+  graph_signal_index_ = -1;
+  graph_points_.clear();
+  graph_cache_.clear();
+  graph_total_ = 0;
   config_.last_directory = parentOf(path);
   saveConfig();
   notify(NotificationLevel::Info,
@@ -451,13 +456,22 @@ void App::applyFilter() {
 }
 
 void App::rebuildVisibleFrames() {
-  const std::string cache = std::string(filter_text_) + "|" +
-                            std::to_string(filter_revision_) + "|" +
-                            std::to_string(frames_.totalFrames());
-  if (cache == filter_cache_) {
+  const bool active = filter_.isActive() || filter_text_[0] != '\0';
+  if (!active) {
+    visible_.clear();
+    filter_cache_.clear();
+    return;
+  }
+
+  const std::string cache =
+      std::string(filter_text_) + "|" + std::to_string(filter_revision_);
+  const Uint64 now = SDL_GetTicks64();
+  if (cache == filter_cache_ && now - last_filter_rebuild_ticks_ < 150) {
     return;
   }
   filter_cache_ = cache;
+  last_filter_rebuild_ticks_ = now;
+
   visible_.clear();
   for (std::size_t i = 0; i < frames_.size(); ++i) {
     const auto& frame = frames_.at(i);
@@ -591,6 +605,7 @@ void App::drawMenuBar() {
     if (ImGui::MenuItem("Message filter...")) {
       show_filter_ = true;
     }
+    ImGui::MenuItem("Signal graph", nullptr, &show_graph_);
     ImGui::MenuItem("Auto-scroll", nullptr, &auto_scroll_);
     if (ImGui::MenuItem("Clear frames")) {
       frames_.clear();
@@ -633,7 +648,13 @@ void App::drawFrameTable() {
   ImGui::Text("%zu / %llu", frames_.size(),
               static_cast<unsigned long long>(frames_.totalFrames()));
 
-  rebuildVisibleFrames();
+  const bool filters_active =
+      filter_.isActive() || filter_text_[0] != '\0';
+  if (filters_active) {
+    rebuildVisibleFrames();
+  }
+  const std::size_t visible_count =
+      filters_active ? visible_.size() : frames_.size();
 
   const ImGuiTableFlags flags =
       ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
@@ -653,10 +674,15 @@ void App::drawFrameTable() {
     ImGui::TableHeadersRow();
 
     ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(visible_.size()));
+    clipper.Begin(static_cast<int>(visible_count));
     while (clipper.Step()) {
       for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
-        const std::size_t index = visible_[static_cast<std::size_t>(row)];
+        const std::size_t index =
+            filters_active ? visible_[static_cast<std::size_t>(row)]
+                           : static_cast<std::size_t>(row);
+        if (index >= frames_.size()) {
+          continue;
+        }
         const auto& frame = frames_.at(index);
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -688,7 +714,7 @@ void App::drawFrameTable() {
     ImGui::EndTable();
   }
 
-  if (visible_.empty()) {
+  if (visible_count == 0) {
     ImGui::TextDisabled("No frames match the current filter.");
   }
 }
@@ -776,6 +802,225 @@ void App::drawMainArea() {
   ImGui::EndChild();
 }
 
+void App::rebuildGraph() {
+  graph_points_.clear();
+  if (!has_database_ || graph_message_index_ < 0 ||
+      graph_message_index_ >= static_cast<int>(database_.messages.size())) {
+    return;
+  }
+  const auto& message = database_.messages[graph_message_index_];
+  if (graph_signal_index_ < 0 ||
+      graph_signal_index_ >= static_cast<int>(message.signal_list.size())) {
+    return;
+  }
+  const auto& signal = message.signal_list[graph_signal_index_];
+
+  const std::size_t max_frames = 80000;
+  const std::size_t start =
+      frames_.size() > max_frames ? frames_.size() - max_frames : 0;
+  for (std::size_t i = start; i < frames_.size(); ++i) {
+    const auto& frame = frames_.at(i);
+    if (frame.id != message.id || frame.isExtended() != message.extended) {
+      continue;
+    }
+    std::uint64_t raw = 0;
+    double physical = 0.0;
+    if (!nba::db::decodeSignal(signal, frame, &raw, &physical)) {
+      continue;
+    }
+    graph_points_.emplace_back(static_cast<double>(frame.timestamp_ns) / 1e9,
+                               physical);
+    if (graph_points_.size() > 40000) {
+      graph_points_.erase(graph_points_.begin(),
+                          graph_points_.begin() + 20000);
+    }
+  }
+}
+
+void App::drawSignalGraph() {
+  if (!show_graph_) {
+    return;
+  }
+  ImGui::SetNextWindowSize(ImVec2(760, 480), ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin("Signal graph", &show_graph_)) {
+    ImGui::End();
+    return;
+  }
+
+  if (!has_database_ || database_.messages.empty()) {
+    ImGui::TextDisabled("Load a database to plot signals.");
+    ImGui::End();
+    return;
+  }
+
+  if (graph_message_index_ < 0 ||
+      graph_message_index_ >= static_cast<int>(database_.messages.size())) {
+    graph_message_index_ = 0;
+    graph_signal_index_ = 0;
+  }
+
+  std::vector<std::string> message_labels;
+  std::vector<const char*> message_ptrs;
+  message_labels.reserve(database_.messages.size());
+  for (const auto& message : database_.messages) {
+    char id[24];
+    std::snprintf(id, sizeof(id), "0x%0*X", message.extended ? 8 : 3,
+                  message.id);
+    message_labels.push_back(message.name + " (" + id + ")");
+  }
+  for (const auto& label : message_labels) {
+    message_ptrs.push_back(label.c_str());
+  }
+  ImGui::SetNextItemWidth(360);
+  if (ImGui::Combo("Message", &graph_message_index_, message_ptrs.data(),
+                   static_cast<int>(message_ptrs.size()))) {
+    graph_signal_index_ = 0;
+    graph_cache_.clear();
+    graph_total_ = 0;
+  }
+
+  const auto& message = database_.messages[graph_message_index_];
+  std::vector<std::string> signal_labels;
+  std::vector<const char*> signal_ptrs;
+  signal_labels.reserve(message.signal_list.size());
+  for (const auto& signal : message.signal_list) {
+    signal_labels.push_back(signal.name);
+  }
+  for (const auto& label : signal_labels) {
+    signal_ptrs.push_back(label.c_str());
+  }
+  if (signal_ptrs.empty()) {
+    ImGui::TextDisabled("This message has no signals.");
+    ImGui::End();
+    return;
+  }
+  if (graph_signal_index_ < 0 ||
+      graph_signal_index_ >= static_cast<int>(signal_ptrs.size())) {
+    graph_signal_index_ = 0;
+  }
+  ImGui::SetNextItemWidth(360);
+  if (ImGui::Combo("Signal", &graph_signal_index_, signal_ptrs.data(),
+                   static_cast<int>(signal_ptrs.size()))) {
+    graph_cache_.clear();
+    graph_total_ = 0;
+  }
+
+  const std::string key = std::to_string(graph_message_index_) + "|" +
+                          std::to_string(graph_signal_index_);
+  const Uint64 now = SDL_GetTicks64();
+  if (key != graph_cache_ ||
+      (graph_total_ != frames_.totalFrames() &&
+       now - graph_rebuild_ticks_ > 250)) {
+    graph_cache_ = key;
+    graph_rebuild_ticks_ = now;
+    graph_total_ = frames_.totalFrames();
+    rebuildGraph();
+  }
+
+  if (graph_points_.empty()) {
+    ImGui::TextDisabled("No samples for this signal.");
+    ImGui::End();
+    return;
+  }
+
+  const auto& signal = message.signal_list[graph_signal_index_];
+  ImGui::Text("%s | %zu samples | unit: %s", signal.name.c_str(),
+              graph_points_.size(),
+              signal.unit.empty() ? "-" : signal.unit.c_str());
+
+  double tmin = graph_points_.front().first;
+  double tmax = tmin;
+  double vmin = graph_points_.front().second;
+  double vmax = vmin;
+  for (const auto& point : graph_points_) {
+    tmin = std::min(tmin, point.first);
+    tmax = std::max(tmax, point.first);
+    vmin = std::min(vmin, point.second);
+    vmax = std::max(vmax, point.second);
+  }
+  if (tmax <= tmin) {
+    tmax = tmin + 1e-6;
+  }
+  double padding = (vmax - vmin) * 0.08;
+  if (padding <= 0.0) {
+    padding = 1.0;
+  }
+  const double data_min = vmin;
+  const double data_max = vmax;
+  vmin -= padding;
+  vmax += padding;
+  if (vmax <= vmin) {
+    vmax = vmin + 1.0;
+  }
+
+  const ImVec2 origin = ImGui::GetCursorScreenPos();
+  ImVec2 size = ImGui::GetContentRegionAvail();
+  size.y = std::max(80.0F, size.y - 28.0F);
+  ImGui::InvisibleButton("##signal_plot", size);
+  const bool hovered = ImGui::IsItemHovered();
+
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const ImVec2 bottom_right(origin.x + size.x, origin.y + size.y);
+  draw->AddRectFilled(origin, bottom_right, IM_COL32(18, 18, 22, 255));
+  draw->AddRect(origin, bottom_right, IM_COL32(70, 70, 80, 255));
+  for (int i = 0; i <= 4; ++i) {
+    const float x = origin.x + size.x * static_cast<float>(i) / 4.0F;
+    draw->AddLine(ImVec2(x, origin.y), ImVec2(x, bottom_right.y),
+                  IM_COL32(45, 45, 52, 255));
+    const float y = origin.y + size.y * static_cast<float>(i) / 4.0F;
+    draw->AddLine(ImVec2(origin.x, y), ImVec2(bottom_right.x, y),
+                  IM_COL32(45, 45, 52, 255));
+  }
+
+  const auto map_point = [&](double t, double v) {
+    const float x =
+        origin.x + static_cast<float>((t - tmin) / (tmax - tmin)) * size.x;
+    const float y =
+        origin.y +
+        (1.0F - static_cast<float>((v - vmin) / (vmax - vmin))) * size.y;
+    return ImVec2(x, y);
+  };
+
+  ImVec2 previous =
+      map_point(graph_points_[0].first, graph_points_[0].second);
+  for (std::size_t i = 1; i < graph_points_.size(); ++i) {
+    const ImVec2 current =
+        map_point(graph_points_[i].first, graph_points_[i].second);
+    draw->AddLine(previous, current, IM_COL32(90, 180, 255, 255), 1.5F);
+    previous = current;
+  }
+
+  char label[64];
+  std::snprintf(label, sizeof(label), "%.6g", data_max);
+  draw->AddText(ImVec2(origin.x + 4, origin.y + 2),
+                IM_COL32(190, 190, 200, 255), label);
+  std::snprintf(label, sizeof(label), "%.6g", data_min);
+  draw->AddText(ImVec2(origin.x + 4, bottom_right.y - 18),
+                IM_COL32(190, 190, 200, 255), label);
+
+  ImGui::Text("t: %.6f .. %.6f    %s: %.6g .. %.6g %s", tmin, tmax,
+              signal.name.c_str(), data_min, data_max,
+              signal.unit.c_str());
+
+  if (hovered) {
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const double t =
+        tmin + static_cast<double>(mouse.x - origin.x) / size.x *
+                   (tmax - tmin);
+    const auto it = std::lower_bound(
+        graph_points_.begin(), graph_points_.end(), t,
+        [](const std::pair<double, double>& point, double value) {
+          return point.first < value;
+        });
+    if (it != graph_points_.end()) {
+      ImGui::SetTooltip("t=%.6f  %s=%.6g %s", it->first, signal.name.c_str(),
+                        it->second, signal.unit.c_str());
+    }
+  }
+
+  ImGui::End();
+}
+
 void App::drawFilterDialog() {
   if (show_filter_) {
     ImGui::OpenPopup("Message filter");
@@ -861,6 +1106,7 @@ void App::draw() {
   drawMainArea();
   ImGui::End();
 
+  drawSignalGraph();
   drawFilterDialog();
   drawAboutDialog();
   file_dialog_.draw();

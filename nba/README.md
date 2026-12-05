@@ -44,6 +44,7 @@ cmake --build --preset linux-imgui-app
 It provides:
 
 - frame table with DBF interpretation, hex ID filter and auto-scroll;
+- signal graph for any message/signal in the loaded database (`View > Signal graph`);
 - notification table with severity filter;
 - database, ASC/BLF trace and recent-trace menus;
 - replay play/pause, step, skip, stop and speed;
@@ -52,7 +53,7 @@ It provides:
 - layout/recent/speed persistence via its own config file and `imgui.ini`.
 
 Command line options: `--trace`, `--database`, `--interface`, `--log`,
-`--speed`, `--screenshot`, `--frames`, `--duration`, `--no-vsync`.
+`--speed`, `--graph`, `--screenshot`, `--frames`, `--duration`, `--no-vsync`.
 
 The Qt application remains available for reference:
 

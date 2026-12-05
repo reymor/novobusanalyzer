@@ -28,6 +28,7 @@ struct Options {
   int screenshotFrames = 0;
   int durationSeconds = 0;
   bool vsync = true;
+  bool graph = false;
 };
 
 Options parseOptions(int argc, char* argv[]) {
@@ -52,6 +53,8 @@ Options parseOptions(int argc, char* argv[]) {
       options.durationSeconds = std::atoi(argv[++i]);
     } else if (argument == "--no-vsync") {
       options.vsync = false;
+    } else if (argument == "--graph") {
+      options.graph = true;
     }
   }
   return options;
@@ -158,6 +161,9 @@ int main(int argc, char* argv[]) {
     }
     if (!options.interfaceName.empty()) {
       app.connectSocketCan(options.interfaceName);
+    }
+    if (options.graph) {
+      app.setGraphVisible(true);
     }
 
     while (running) {
