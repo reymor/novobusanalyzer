@@ -454,3 +454,6 @@ CMakeUserPresets.json
 
 # aqtinstall log
 aqtinstall.log
+
+# Dear ImGui prototype state
+nba/imgui.ini

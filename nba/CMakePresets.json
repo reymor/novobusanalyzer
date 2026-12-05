@@ -47,6 +47,15 @@
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "clang++"
       }
+    },
+    {
+      "name": "linux-imgui",
+      "displayName": "Linux with Dear ImGui prototype",
+      "inherits": "linux-debug",
+      "binaryDir": "${sourceDir}/build/linux-imgui",
+      "cacheVariables": {
+        "NBA_BUILD_IMGUI_PROTOTYPE": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -65,6 +74,10 @@
     {
       "name": "linux-clang",
       "configurePreset": "linux-clang"
+    },
+    {
+      "name": "linux-imgui",
+      "configurePreset": "linux-imgui"
     }
   ],
   "testPresets": [
@@ -88,6 +101,16 @@
     {
       "name": "linux-clang",
       "configurePreset": "linux-clang",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
+      }
+    },
+    {
+      "name": "linux-imgui",
+      "configurePreset": "linux-imgui",
       "output": {
         "outputOnFailure": true
       },

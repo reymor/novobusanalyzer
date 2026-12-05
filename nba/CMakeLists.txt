@@ -9,6 +9,7 @@ option(NBA_BUILD_QT_GUI "Build the Qt 6 application" OFF)
 option(NBA_BUILD_TESTS "Build unit tests" ON)
 option(NBA_BUILD_TOOLS "Build command line tools" ON)
 option(NBA_ENABLE_SOCKETCAN "Build the Linux SocketCAN driver" ON)
+option(NBA_BUILD_IMGUI_PROTOTYPE "Build the Dear ImGui trace prototype" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +20,11 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 add_subdirectory(core)
+
+if(NBA_BUILD_IMGUI_PROTOTYPE)
+  add_subdirectory(third_party/imgui)
+  add_subdirectory(prototypes/imgui_trace)
+endif()
 
 if(NBA_BUILD_QT_GUI)
   add_subdirectory(uimodels)

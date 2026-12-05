@@ -47,6 +47,8 @@ Other presets:
 | `ui` | Qt 6 application |
 | `tools/can_probe` | Command line CAN probe |
 | `tools/frame_bench` | Frame-model throughput benchmark |
+| `third_party/imgui` | Vendored Dear ImGui v1.93.1 (optional prototype only) |
+| `prototypes/imgui_trace` | Dear ImGui trace-view prototype (SDL2/OpenGL3) |
 | `tests` | C++ tests and test tooling |
 
 ## Running the Qt shell
@@ -108,6 +110,29 @@ Logging and filtering are in the `Logging` and `View` menus. Logs are written
 as Vector ASCII (`.asc`) or Vector binary (`.blf`), chosen by the file
 extension. The filter can keep or drop identifier ranges and can optionally
 also apply to logging.
+
+## Dear ImGui prototype
+
+The trace view is also prototyped with Dear ImGui (vendored v1.93.1, SDL2 +
+OpenGL3). It is optional and not part of the shipping application:
+
+```bash
+cmake --preset linux-imgui
+cmake --build --preset linux-imgui
+./build/linux-imgui/prototypes/imgui_trace/imgui_trace \
+  --trace tests/data/can_trace.asc
+```
+
+Useful options:
+
+- `--stress N` duplicates the trace to N frames for rendering tests.
+- `--no-vsync --duration S` prints the average FPS.
+- `--filter <hex>` filters by identifier.
+- `--screenshot <file.bmp>` saves a frame and exits.
+
+Measured on this machine with 200k frames and vsync off: **~3,100 FPS**. The
+prototype exists to compare immediate-mode rendering with the Qt model/view
+implementation before choosing the trace backend.
 
 ## Benchmark
 
