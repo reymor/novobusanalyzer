@@ -1,5 +1,5 @@
 add_executable(frame_bench main.cpp)
-target_link_libraries(frame_bench PRIVATE nba::ui_models)
+target_link_libraries(frame_bench PRIVATE nba::core)
 
 if(NBA_BUILD_TESTS)
   add_test(NAME model_benchmark
