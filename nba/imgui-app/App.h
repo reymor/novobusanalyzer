@@ -5,6 +5,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "nba/bus/frame_source.h"
 #include "nba/db/database.h"
 #include "nba/filter/can_filter.h"
+#include "nba/ig/ig.h"
 #include "nba/io/trace_writer.h"
 #include "nba/project/project.h"
 #include "nba/trace/frame_store.h"
@@ -25,6 +27,10 @@ class SimulationDriver;
 class SocketCanDriver;
 #endif
 }  // namespace nba::drivers
+
+namespace nba::bus {
+class ICanDriver;
+}
 
 namespace nba::replay {
 class Replay;
@@ -62,8 +68,12 @@ class App {
   bool startLogging(const std::string& path);
   void stopLogging();
   void setGraphVisible(bool visible) { show_graph_ = visible; }
+  void setIgVisible(bool visible) { show_ig_ = visible; }
+  void addDatabaseMessageToIg(int index);
+  void enableLastIgMessage();
   void saveProject(const std::string& path);
   void loadProject(const std::string& path);
+  void expandAllMessages();
 
  private:
   struct Config {
@@ -81,6 +91,7 @@ class App {
   void drawFrameTable();
   void drawNotifications();
   void drawSignalGraph();
+  void drawIgWindow();
   void drawFilterDialog();
   void drawAboutDialog();
   void drawDemoTraffic();
@@ -98,7 +109,9 @@ class App {
   void saveProjectDialog();
   void applyFilter();
   void rebuildVisibleFrames();
+  void rebuildDisplayRows(bool filters_active);
   void rebuildGraph();
+  void sendIgMessage(nba::ig::Message& message);
   nba::project::Project currentProject() const;
   void applyProject(const nba::project::Project& project);
 
@@ -124,6 +137,11 @@ class App {
   std::string filter_cache_;
   std::vector<std::size_t> visible_;
 
+  std::set<std::uint64_t> expanded_;
+  std::vector<std::pair<std::size_t, int>> display_rows_;
+  std::string rows_cache_;
+  std::uint64_t rows_rebuild_ticks_ = 0;
+
   std::mutex notifications_mutex_;
   std::deque<Notification> pending_notifications_;
   std::deque<Notification> notifications_;
@@ -137,10 +155,15 @@ class App {
   std::string trace_path_;
   std::string interface_name_;
   std::string project_path_;
+  nba::bus::ICanDriver* tx_driver_ = nullptr;
+  std::vector<nba::ig::Message> ig_messages_;
+  int ig_selected_ = -1;
+  int ig_add_index_ = 0;
   bool quit_ = false;
   bool show_about_ = false;
   bool show_filter_ = false;
   bool show_graph_ = false;
+  bool show_ig_ = false;
   bool auto_scroll_ = true;
 
   std::uint64_t last_filter_rebuild_ticks_ = 0;

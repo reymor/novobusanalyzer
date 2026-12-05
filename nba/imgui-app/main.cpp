@@ -30,6 +30,10 @@ struct Options {
   int durationSeconds = 0;
   bool vsync = true;
   bool graph = false;
+  bool expand = false;
+  bool ig = false;
+  bool igRun = false;
+  int igMessage = -1;
 };
 
 Options parseOptions(int argc, char* argv[]) {
@@ -58,6 +62,14 @@ Options parseOptions(int argc, char* argv[]) {
       options.vsync = false;
     } else if (argument == "--graph") {
       options.graph = true;
+    } else if (argument == "--expand") {
+      options.expand = true;
+    } else if (argument == "--ig") {
+      options.ig = true;
+    } else if (argument == "--ig-run") {
+      options.igRun = true;
+    } else if (argument == "--ig-message" && i + 1 < argc) {
+      options.igMessage = std::atoi(argv[++i]);
     }
   }
   return options;
@@ -171,6 +183,18 @@ int main(int argc, char* argv[]) {
     }
     if (options.graph) {
       app.setGraphVisible(true);
+    }
+    if (options.expand) {
+      app.expandAllMessages();
+    }
+    if (options.igMessage >= 0) {
+      app.addDatabaseMessageToIg(options.igMessage);
+    }
+    if (options.igRun) {
+      app.enableLastIgMessage();
+    }
+    if (options.ig) {
+      app.setIgVisible(true);
     }
 
     while (running) {

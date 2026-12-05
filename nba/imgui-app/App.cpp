@@ -62,6 +62,11 @@ std::string frameIdText(const nba::bus::CanFrame& frame) {
   return buffer;
 }
 
+std::uint64_t messageKey(const nba::db::Message& message) {
+  return static_cast<std::uint64_t>(message.id) |
+         (message.extended ? (1ULL << 32) : 0ULL);
+}
+
 bool idMatches(const nba::bus::CanFrame& frame, const std::string& filter) {
   if (filter.empty()) {
     return true;
@@ -246,6 +251,7 @@ void App::stopActiveSource() {
     active_source_->stop();
     active_source_ = nullptr;
   }
+  tx_driver_ = nullptr;
   source_name_ = "none";
 }
 
@@ -281,6 +287,7 @@ void App::startSimulation() {
   }
 
   active_source_ = simulation_.get();
+  tx_driver_ = simulation_.get();
   source_name_ = "simulation";
   interface_name_.clear();
   trace_path_.clear();
@@ -391,6 +398,7 @@ void App::connectSocketCan(const std::string& interface) {
 
   socketcan_ = std::move(driver);
   active_source_ = socketcan_.get();
+  tx_driver_ = socketcan_.get();
   source_name_ = "socketcan:" + interface;
   interface_name_ = interface;
   trace_path_.clear();
@@ -543,8 +551,46 @@ void App::saveProjectDialog() {
       });
 }
 
-void App::applyFilter() {
-  if (filter_mode_ == 0) {
+void App::expandAllMessages() {
+  if (!has_database_) {
+    return;
+  }
+  for (const auto& message : database_.messages) {
+    expanded_.insert(messageKey(message));
+  }
+  rows_cache_.clear();
+}
+
+void App::addDatabaseMessageToIg(int index) {
+  if (index < 0 ||
+      index >= static_cast<int>(database_.messages.size())) {
+    return;
+  }
+  ig_messages_.push_back(
+      nba::ig::fromDatabase(database_.messages[static_cast<std::size_t>(index)]));
+  ig_selected_ = static_cast<int>(ig_messages_.size()) - 1;
+}
+
+void App::enableLastIgMessage() {
+  if (ig_messages_.empty()) {
+    return;
+  }
+  nba::ig::Message& message = ig_messages_.back();
+  message.enabled = true;
+  message.trigger = nba::ig::Trigger::Periodic;
+  message.period_ms = 100;
+  message.last_send_ms = 0;
+  if (!message.signals.empty()) {
+    message.signals[0].raw = 10;
+    message.signals[0].generator = nba::ig::Generator::Increment;
+    message.signals[0].step = 1;
+    if (message.signals.size() > 1) {
+      message.signals[1].raw = 2000;
+    }
+  }
+}
+
+void App::applyFilter() {  if (filter_mode_ == 0) {
     filter_.clear();
   } else {
     filter_.setMode(filter_mode_ == 1
@@ -711,12 +757,29 @@ void App::drawMenuBar() {
     ImGui::EndMenu();
   }
 
+  if (ImGui::BeginMenu("Transmit")) {
+    ImGui::MenuItem("CAN IG", nullptr, &show_ig_);
+    ImGui::EndMenu();
+  }
+
   if (ImGui::BeginMenu("View")) {
     if (ImGui::MenuItem("Message filter...")) {
       show_filter_ = true;
     }
     ImGui::MenuItem("Signal graph", nullptr, &show_graph_);
     ImGui::MenuItem("Auto-scroll", nullptr, &auto_scroll_);
+    if (has_database_) {
+      if (ImGui::MenuItem("Expand all messages")) {
+        for (const auto& message : database_.messages) {
+          expanded_.insert(messageKey(message));
+        }
+        rows_cache_.clear();
+      }
+      if (ImGui::MenuItem("Collapse all messages")) {
+        expanded_.clear();
+        rows_cache_.clear();
+      }
+    }
     if (ImGui::MenuItem("Clear frames")) {
       frames_.clear();
       visible_.clear();
@@ -739,7 +802,7 @@ void App::drawMenuBar() {
 }
 
 void App::drawFrameTable() {
-  ImGui::SetNextItemWidth(220);
+  ImGui::SetNextItemWidth(200);
   ImGui::InputTextWithHint("##idfilter", "filter id (hex)", filter_text_,
                            sizeof(filter_text_));
   ImGui::SameLine();
@@ -754,6 +817,20 @@ void App::drawFrameTable() {
     visible_.clear();
     filter_cache_.clear();
   }
+  if (has_database_) {
+    ImGui::SameLine();
+    if (ImGui::Button("Expand all")) {
+      for (const auto& message : database_.messages) {
+        expanded_.insert(messageKey(message));
+      }
+      rows_cache_.clear();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Collapse all")) {
+      expanded_.clear();
+      rows_cache_.clear();
+    }
+  }
   ImGui::SameLine();
   ImGui::Text("%zu / %llu", frames_.size(),
               static_cast<unsigned long long>(frames_.totalFrames()));
@@ -765,6 +842,12 @@ void App::drawFrameTable() {
   }
   const std::size_t visible_count =
       filters_active ? visible_.size() : frames_.size();
+  const bool hierarchical = !expanded_.empty();
+  if (hierarchical) {
+    rebuildDisplayRows(filters_active);
+  }
+  const std::size_t row_count =
+      hierarchical ? display_rows_.size() : visible_count;
 
   const ImGuiTableFlags flags =
       ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
@@ -775,46 +858,113 @@ void App::drawFrameTable() {
     ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthStretch, 1.0F);
     ImGui::TableSetupColumn("Ch", ImGuiTableColumnFlags_WidthStretch, 0.4F);
     ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthStretch, 1.1F);
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1.1F);
-    ImGui::TableSetupColumn("DLC", ImGuiTableColumnFlags_WidthStretch, 0.5F);
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1.4F);
+    ImGui::TableSetupColumn("Bits", ImGuiTableColumnFlags_WidthStretch, 0.6F);
     ImGui::TableSetupColumn("Data", ImGuiTableColumnFlags_WidthStretch, 4.0F);
-    ImGui::TableSetupColumn("Signals", ImGuiTableColumnFlags_WidthStretch,
-                            3.0F);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch,
+                            2.8F);
     ImGui::TableSetupColumn("Dir", ImGuiTableColumnFlags_WidthStretch, 0.4F);
     ImGui::TableHeadersRow();
 
     ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(visible_count));
+    clipper.Begin(static_cast<int>(row_count));
     while (clipper.Step()) {
       for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
-        const std::size_t index =
-            filters_active ? visible_[static_cast<std::size_t>(row)]
-                           : static_cast<std::size_t>(row);
+        std::size_t index = 0;
+        int signal_index = -1;
+        if (hierarchical) {
+          if (row >= static_cast<int>(display_rows_.size())) {
+            continue;
+          }
+          index = display_rows_[static_cast<std::size_t>(row)].first;
+          signal_index =
+              display_rows_[static_cast<std::size_t>(row)].second;
+        } else {
+          index = filters_active ? visible_[static_cast<std::size_t>(row)]
+                                 : static_cast<std::size_t>(row);
+        }
         if (index >= frames_.size()) {
           continue;
         }
         const auto& frame = frames_.at(index);
+        const nba::db::Message* message = frames_.message(index);
+        const nba::db::Signal* signal = nullptr;
+        std::uint64_t raw = 0;
+        double physical = 0.0;
+        bool decoded = false;
+        if (signal_index >= 0 && message != nullptr &&
+            signal_index < static_cast<int>(message->signal_list.size())) {
+          signal = &message->signal_list[static_cast<std::size_t>(
+              signal_index)];
+          decoded = nba::db::decodeSignal(*signal, frame, &raw, &physical);
+        }
+
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(frames_.formatTime(index).c_str());
-        ImGui::TableNextColumn();
-        ImGui::Text("%u", frame.channel);
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(frames_.formatId(index).c_str());
-        ImGui::TableNextColumn();
-        const nba::db::Message* message = frames_.message(index);
-        if (message != nullptr) {
-          ImGui::TextUnformatted(message->name.c_str());
+        if (signal_index < 0) {
+          ImGui::TextUnformatted(frames_.formatTime(index).c_str());
         }
         ImGui::TableNextColumn();
-        ImGui::Text("%u", frame.length());
+        if (signal_index < 0) {
+          ImGui::Text("%u", frame.channel);
+        }
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(frames_.formatData(index).c_str());
+        if (signal_index < 0) {
+          ImGui::TextUnformatted(frames_.formatId(index).c_str());
+        }
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(frames_.formatSignals(index).c_str());
+        if (signal_index < 0) {
+          if (message != nullptr && !message->signal_list.empty()) {
+            const std::uint64_t key = messageKey(*message);
+            const bool open = expanded_.count(key) != 0;
+            ImGui::PushID(static_cast<int>(index));
+            if (ImGui::ArrowButton("##expand",
+                                   open ? ImGuiDir_Down : ImGuiDir_Right)) {
+              if (open) {
+                expanded_.erase(key);
+              } else {
+                expanded_.insert(key);
+              }
+              rows_cache_.clear();
+            }
+            ImGui::PopID();
+            ImGui::SameLine();
+          }
+          if (message != nullptr) {
+            ImGui::TextUnformatted(message->name.c_str());
+          }
+        } else if (signal != nullptr) {
+          ImGui::Indent(18.0F);
+          ImGui::TextUnformatted(signal->name.c_str());
+          ImGui::Unindent(18.0F);
+        }
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(
-            frame.direction == nba::bus::CanDirection::Tx ? "Tx" : "Rx");
+        if (signal_index < 0) {
+          ImGui::Text("%u", frame.length());
+        } else if (signal != nullptr) {
+          ImGui::Text("%u/%u", signal->start_bit, signal->length);
+        }
+        ImGui::TableNextColumn();
+        if (signal_index < 0) {
+          ImGui::TextUnformatted(frames_.formatData(index).c_str());
+        } else if (signal != nullptr && decoded) {
+          if (signal->isSigned()) {
+            ImGui::Text("raw=%lld", static_cast<long long>(raw));
+          } else {
+            ImGui::Text("raw=%llu", static_cast<unsigned long long>(raw));
+          }
+        }
+        ImGui::TableNextColumn();
+        if (signal_index < 0) {
+          ImGui::TextUnformatted(frames_.formatSignals(index).c_str());
+        } else if (signal != nullptr && decoded) {
+          ImGui::Text("%g %s", physical, signal->unit.c_str());
+        }
+        ImGui::TableNextColumn();
+        if (signal_index < 0) {
+          ImGui::TextUnformatted(
+              frame.direction == nba::bus::CanDirection::Tx ? "Tx" : "Rx");
+        }
       }
     }
 
@@ -824,7 +974,7 @@ void App::drawFrameTable() {
     ImGui::EndTable();
   }
 
-  if (visible_count == 0) {
+  if (row_count == 0) {
     ImGui::TextDisabled("No frames match the current filter.");
   }
 }
@@ -910,6 +1060,38 @@ void App::drawMainArea() {
                     ImGuiChildFlags_Borders);
   drawNotifications();
   ImGui::EndChild();
+}
+
+void App::rebuildDisplayRows(bool filters_active) {
+  const std::size_t visible_count =
+      filters_active ? visible_.size() : frames_.size();
+  const std::string cache =
+      std::string(filters_active ? "1" : "0") + "|" + filter_cache_ + "|" +
+      std::to_string(expanded_.size()) + "|" +
+      std::to_string(frames_.totalFrames());
+  const Uint64 now = SDL_GetTicks64();
+  if (cache == rows_cache_ && now - rows_rebuild_ticks_ < 150) {
+    return;
+  }
+  rows_cache_ = cache;
+  rows_rebuild_ticks_ = now;
+
+  display_rows_.clear();
+  for (std::size_t i = 0; i < visible_count; ++i) {
+    const std::size_t index = filters_active ? visible_[i] : i;
+    if (index >= frames_.size()) {
+      continue;
+    }
+    display_rows_.emplace_back(index, -1);
+    const nba::db::Message* message = frames_.message(index);
+    if (message == nullptr ||
+        expanded_.count(messageKey(*message)) == 0) {
+      continue;
+    }
+    for (std::size_t s = 0; s < message->signal_list.size(); ++s) {
+      display_rows_.emplace_back(index, static_cast<int>(s));
+    }
+  }
 }
 
 void App::rebuildGraph() {
@@ -1131,6 +1313,225 @@ void App::drawSignalGraph() {
   ImGui::End();
 }
 
+void App::sendIgMessage(nba::ig::Message& message) {
+  if (tx_driver_ == nullptr) {
+    notify(NotificationLevel::Warning, "No transmit driver connected.");
+    return;
+  }
+  nba::ig::pack(message);
+  const nba::bus::CanFrame frame = nba::ig::toFrame(message);
+  if (!tx_driver_->send(frame)) {
+    const Uint64 now = SDL_GetTicks64();
+    if (now - message.last_error_ms > 1000) {
+      notify(NotificationLevel::Error,
+             "Send failed: " + tx_driver_->lastError());
+      message.last_error_ms = now;
+    }
+  }
+}
+
+void App::drawIgWindow() {
+  if (!show_ig_) {
+    return;
+  }
+  ImGui::SetNextWindowSize(ImVec2(960, 600), ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin("CAN IG / Transmit", &show_ig_)) {
+    ImGui::End();
+    return;
+  }
+
+  const char* tx_name = "none";
+  if (tx_driver_ != nullptr) {
+    tx_name = active_source_ == simulation_.get() ? "simulation" : "socketcan";
+  }
+  ImGui::Text("Transmit on: %s", tx_name);
+  ImGui::SameLine();
+  if (ImGui::Button("Add manual")) {
+    nba::ig::Message message;
+    message.name = "Manual";
+    message.id = 0x100;
+    message.dlc = 8;
+    message.channel = 1;
+    ig_messages_.push_back(message);
+    ig_selected_ = static_cast<int>(ig_messages_.size()) - 1;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Remove selected") && ig_selected_ >= 0 &&
+      ig_selected_ < static_cast<int>(ig_messages_.size())) {
+    ig_messages_.erase(ig_messages_.begin() + ig_selected_);
+    if (ig_selected_ >= static_cast<int>(ig_messages_.size())) {
+      ig_selected_ = static_cast<int>(ig_messages_.size()) - 1;
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Send selected") && ig_selected_ >= 0 &&
+      ig_selected_ < static_cast<int>(ig_messages_.size()) &&
+      tx_driver_ != nullptr) {
+    sendIgMessage(ig_messages_[ig_selected_]);
+  }
+
+  if (has_database_ && !database_.messages.empty()) {
+    std::vector<std::string> labels;
+    std::vector<const char*> pointers;
+    for (const auto& message : database_.messages) {
+      labels.push_back(message.name);
+    }
+    for (const auto& label : labels) {
+      pointers.push_back(label.c_str());
+    }
+    if (ig_add_index_ >= static_cast<int>(pointers.size())) {
+      ig_add_index_ = 0;
+    }
+    ImGui::SetNextItemWidth(220);
+    ImGui::Combo("##add_message", &ig_add_index_, pointers.data(),
+                 static_cast<int>(pointers.size()));
+    ImGui::SameLine();
+    if (ImGui::Button("Add from database")) {
+      ig_messages_.push_back(
+          nba::ig::fromDatabase(database_.messages[ig_add_index_]));
+      ig_selected_ = static_cast<int>(ig_messages_.size()) - 1;
+    }
+  } else {
+    ImGui::TextDisabled("Load a database to add database messages.");
+  }
+
+  ImGui::Separator();
+  const ImGuiTableFlags table_flags =
+      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+      ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+  if (ImGui::BeginTable("##ig_messages", 8, table_flags, ImVec2(0, 180))) {
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Sel", ImGuiTableColumnFlags_WidthFixed, 30.0F);
+    ImGui::TableSetupColumn("Send", ImGuiTableColumnFlags_WidthFixed, 40.0F);
+    ImGui::TableSetupColumn("Trigger", ImGuiTableColumnFlags_WidthFixed,
+                            90.0F);
+    ImGui::TableSetupColumn("Period", ImGuiTableColumnFlags_WidthFixed, 110.0F);
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 2.0F);
+    ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 80.0F);
+    ImGui::TableSetupColumn("Ch", ImGuiTableColumnFlags_WidthFixed, 35.0F);
+    ImGui::TableSetupColumn("DLC", ImGuiTableColumnFlags_WidthFixed, 40.0F);
+    ImGui::TableHeadersRow();
+
+    for (int i = 0; i < static_cast<int>(ig_messages_.size()); ++i) {
+      nba::ig::Message& message = ig_messages_[static_cast<std::size_t>(i)];
+      ImGui::PushID(i);
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::RadioButton("##selected", &ig_selected_, i);
+      ImGui::TableNextColumn();
+      ImGui::Checkbox("##send", &message.enabled);
+      ImGui::TableNextColumn();
+      int trigger = static_cast<int>(message.trigger);
+      if (ImGui::Combo("##trigger", &trigger, "Manual\0Periodic\0")) {
+        message.trigger = static_cast<nba::ig::Trigger>(trigger);
+      }
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-1);
+      int period = static_cast<int>(message.period_ms);
+      if (ImGui::InputInt("##period", &period, 1, 10)) {
+        if (period < 1) {
+          period = 1;
+        }
+        if (period > 60000) {
+          period = 60000;
+        }
+        message.period_ms = static_cast<std::uint32_t>(period);
+      }
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(message.name.c_str());
+      ImGui::TableNextColumn();
+      ImGui::Text("0x%0*X", message.extended ? 8 : 3, message.id);
+      ImGui::TableNextColumn();
+      ImGui::Text("%u", message.channel);
+      ImGui::TableNextColumn();
+      ImGui::Text("%u", message.dlc);
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+
+  ImGui::Separator();
+  if (ig_selected_ < 0 ||
+      ig_selected_ >= static_cast<int>(ig_messages_.size())) {
+    ImGui::TextDisabled("Select a message to edit its signals.");
+    ImGui::End();
+    return;
+  }
+
+  nba::ig::Message& message = ig_messages_[ig_selected_];
+  ImGui::Text("Signals for %s", message.name.c_str());
+  if (message.signals.empty()) {
+    ImGui::TextDisabled("No database signals. Edit the data bytes below.");
+  } else {
+    const ImGuiTableFlags signal_flags =
+        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+        ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+    if (ImGui::BeginTable("##ig_signals", 7, signal_flags, ImVec2(0, 150))) {
+      ImGui::TableSetupScrollFreeze(0, 1);
+      ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch,
+                              1.4F);
+      ImGui::TableSetupColumn("Raw", ImGuiTableColumnFlags_WidthFixed, 110.0F);
+      ImGui::TableSetupColumn("Step", ImGuiTableColumnFlags_WidthFixed,
+                              80.0F);
+      ImGui::TableSetupColumn("Mode", ImGuiTableColumnFlags_WidthFixed,
+                              110.0F);
+      ImGui::TableSetupColumn("Physical", ImGuiTableColumnFlags_WidthStretch,
+                              1.0F);
+      ImGui::TableSetupColumn("Unit", ImGuiTableColumnFlags_WidthFixed, 60.0F);
+      ImGui::TableSetupColumn("Bits", ImGuiTableColumnFlags_WidthFixed, 70.0F);
+      ImGui::TableHeadersRow();
+
+      for (int s = 0; s < static_cast<int>(message.signals.size()); ++s) {
+        nba::ig::Signal& signal =
+            message.signals[static_cast<std::size_t>(s)];
+        ImGui::PushID(s);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(signal.name.c_str());
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputScalar("##raw", ImGuiDataType_U64, &signal.raw);
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputScalar("##step", ImGuiDataType_U64, &signal.step);
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        int generator = static_cast<int>(signal.generator);
+        if (ImGui::Combo("##generator", &generator, "None\0Increment\0")) {
+          signal.generator = static_cast<nba::ig::Generator>(generator);
+        }
+        ImGui::TableNextColumn();
+        ImGui::Text("%g", static_cast<double>(signal.raw) * signal.scale +
+                              signal.offset);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(signal.unit.c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%u/%u", signal.start_bit, signal.length);
+        ImGui::PopID();
+      }
+      ImGui::EndTable();
+    }
+    if (ImGui::Button("Pack signals")) {
+      nba::ig::pack(message);
+    }
+  }
+
+  ImGui::Separator();
+  ImGui::Text("Data bytes");
+  for (int i = 0; i < message.dlc; ++i) {
+    ImGui::PushID(1000 + i);
+    ImGui::SetNextItemWidth(38);
+    ImGui::InputScalar("##byte", ImGuiDataType_U8, &message.data[i], nullptr,
+                       nullptr, "%02X");
+    ImGui::PopID();
+    if (i % 16 != 15 && i + 1 < message.dlc) {
+      ImGui::SameLine();
+    }
+  }
+
+  ImGui::End();
+}
+
 void App::drawFilterDialog() {
   if (show_filter_) {
     ImGui::OpenPopup("Message filter");
@@ -1200,6 +1601,26 @@ void App::draw() {
   drainNotifications();
   drawDemoTraffic();
 
+  if (tx_driver_ != nullptr) {
+    const Uint64 now = SDL_GetTicks64();
+    for (auto& message : ig_messages_) {
+      if (!message.enabled ||
+          message.trigger != nba::ig::Trigger::Periodic) {
+        continue;
+      }
+      const std::uint32_t period =
+          message.period_ms > 0 ? message.period_ms : 10;
+      if (now - message.last_send_ms < period) {
+        continue;
+      }
+      message.last_send_ms = now;
+      if (!message.signals.empty()) {
+        nba::ig::applyGenerators(message);
+      }
+      sendIgMessage(message);
+    }
+  }
+
   drawMenuBar();
 
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -1217,6 +1638,7 @@ void App::draw() {
   ImGui::End();
 
   drawSignalGraph();
+  drawIgWindow();
   drawFilterDialog();
   drawAboutDialog();
   file_dialog_.draw();

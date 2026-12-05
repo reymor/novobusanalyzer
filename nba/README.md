@@ -41,7 +41,12 @@ Presets:
 
 ## Features
 
-- frame table with DBF interpretation, hex-ID filter and auto-scroll;
+- frame table with DBF interpretation, hex-ID filter, auto-scroll and
+  **expandable message rows** showing decoded signals (raw, physical, unit,
+  bit position);
+- **CAN IG / transmit window** (`Transmit > CAN IG`): add database messages,
+  periodic or manual triggers, per-signal raw/step/increment generator,
+  physical values and a data-byte editor;
 - signal graph for any message/signal (`View > Signal graph`);
 - notification table with severity filter;
 - database (`.dbf`), ASC/BLF trace and recent-trace menus;
@@ -62,6 +67,10 @@ Command line options:
 --project <file>      load a saved project
 --speed <x>           replay speed
 --graph               open the signal graph
+--expand              expand all database messages in the trace
+--ig                  open the CAN IG window
+--ig-message <n>      add database message n to the CAN IG
+--ig-run              enable periodic sending for the last CAN IG message
 --screenshot <file>   save a BMP frame and exit
 --frames <n>          render n frames before exiting
 --duration <s>        run for s seconds and print average FPS
@@ -91,10 +100,29 @@ Command line options:
 | `tests` | C++ tests and test tooling |
 
 ## Logging and filtering
-
 Logs are written as Vector ASCII (`.asc`) or Vector binary (`.blf`), chosen by
 the file extension. Both formats support classic CAN and CAN FD. The filter can
 keep or drop identifier ranges and can optionally also apply to logging.
+
+## CAN IG / transmit
+
+Open `Transmit > CAN IG`, load a database and add a message. Each row has a
+send toggle, Manual/Periodic trigger, period and the message identity. The
+selected message shows its signals with raw value, step, generator mode,
+physical value, unit and bit position, plus a raw data editor.
+
+Periodic sending uses the active SocketCAN or simulation driver; replay has no
+transmit path. Quick check on the virtual bus:
+
+```bash
+./build/linux-debug/imgui-app/novo_bus_analyzer_imgui \
+  --interface vcan0 \
+  --database ../Examples/TestAutomation/CAN_Database.dbf \
+  --ig --ig-message 0 --ig-run
+```
+
+`--ig-run` enables the last added message with a 100 ms period and increments
+the first signal's raw value on every send.
 
 ## Test traces
 
